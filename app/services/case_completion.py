@@ -154,6 +154,8 @@ def maybe_capture_result(db: Session, board_id: str) -> dict | None:
         ContractBoard.id == board.id,
         ContractBoard.completion_result.is_(None),
     ).values(completion_result=result))
+    from .soul_case_rewards import queue_after_capture
+    queue_after_capture(db, board, result)
     db.refresh(board, attribute_names=["completion_result"])
     return board.completion_result
 
@@ -166,7 +168,10 @@ def case_completion(db: Session, user: User, board_id: str) -> dict | None:
     if board is None:
         return None
     result = board.completion_result if board.completion_result is not None else _result(db, board)
+    from .soul_case_rewards import displayed_reward
+    reward = displayed_reward(db, user.id, board.id) if result["ready"] else 0
     return {
         **result,
+        **({"souls_reward": reward} if reward else {}),
         "user": {"id": user.id, "display_name": user.display_name, "avatar_url": user.avatar_url},
     }
