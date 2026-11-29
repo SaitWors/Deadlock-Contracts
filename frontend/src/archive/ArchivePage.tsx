@@ -7,6 +7,7 @@ import CollectionPage from "./CollectionPage"
 import CatalogPage from "./CatalogPage"
 import DailyPack from "./DailyPack"
 import GiftPacks from "./GiftPacks"
+import SoulsEnvelope from "../souls/SoulsEnvelope"
 import { useFavorites } from "./favorites"
 import type { Card, Meta } from "./types"
 import "./archive.css"
@@ -19,12 +20,16 @@ export default function ArchivePage({
   onCollectionChange,
   onWalletChange,
   onNavigate,
+  focusDuplicates = 0,
+  onDuplicates,
 }: {
   csrf: string
   mode?: "archive" | "studio" | "wallet" | "packs" | "collection" | "all-collection"
   accountKey?: string
   onCollectionChange?: () => void
   onWalletChange?: () => void
+  focusDuplicates?: number
+  onDuplicates?: () => void
   onNavigate?: (view: "collection" | "packs" | "all-collection") => void
 }) {
   const { language } = useLanguage()
@@ -43,7 +48,6 @@ export default function ArchivePage({
   const changed = () => {
     setRevision((value) => value + 1)
     onCollectionChange?.()
-    // Retain the prop for old embedders without fetching or displaying a wallet.
     onWalletChange?.()
   }
   return (
@@ -117,7 +121,19 @@ export default function ArchivePage({
             csrf={csrf}
             favorites={favorites}
             onClaimed={changed}
+            onDuplicates={onDuplicates}
           />
+          {account && (
+            <SoulsEnvelope
+              key={`souls:${account}`}
+              accountKey={account}
+              csrf={csrf}
+              favorites={favorites}
+              revision={revision}
+              onOpened={changed}
+              onDuplicates={onDuplicates ?? (() => navigate("collection"))}
+            />
+          )}
           {account && (
             <GiftPacks
               key={`gifts:${account}`}
@@ -147,6 +163,8 @@ export default function ArchivePage({
           scope="REAL"
           favorites={favorites}
           revision={revision}
+          focusDuplicates={focusDuplicates}
+          onExtracted={changed}
         />
       )}
     </section>

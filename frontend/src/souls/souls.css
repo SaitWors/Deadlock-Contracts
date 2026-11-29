@@ -1,0 +1,39 @@
+.souls-dialog {
+  color: var(--ns-text);
+  background: var(--ns-surface);
+  border: 1px solid var(--ns-line);
+  border-radius: var(--ns-radius);
+  box-sizing: border-box;
+  width: min(36rem, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: clamp(14px, 4vw, 26px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.souls-dialog::backdrop { background: #080d0dc9; }
+.souls-dialog > header, .souls-entries li {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.souls-dialog h2 { margin: 0 0 12px; }
+.souls-dialog > header button { flex: none; min-width: 38px; min-height: 38px; }
+.souls-dialog button, .souls-dialog :is(select, input:not([type="checkbox"])) {
+  border: 1px solid var(--ns-line);
+  border-radius: var(--ns-small);
+  background: var(--ns-elevated);
+  color: inherit;
+  padding: 7px 10px;
+  max-width: 100%;
+}
+.souls-dialog button:disabled { opacity: .54; }
+.souls-dialog form, .souls-options { display: grid; gap: 12px; }
+.souls-dialog label:not(.archive-check) { display: grid; gap: 4px; }
+.souls-balance { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.souls-balance img { image-rendering: pixelated; object-fit: contain; flex: none; }
+.souls-entries { margin: 0; padding: 0; list-style: none; }
+.souls-entries li { padding: 9px 0; border-bottom: 1px solid var(--ns-line); }
+.souls-entries :is(time, small) { display: block; color: var(--ns-muted); }
+.souls-entries [data-credit="true"] { color: var(--soul-ink, #80cdb2); }
+html[data-theme="light"] .souls-entries { --soul-ink: #18634c; }

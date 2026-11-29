@@ -56,11 +56,13 @@ export default function DailyPack({
   csrf,
   favorites,
   onClaimed,
+  onDuplicates,
 }: {
   accountKey: string
   csrf: string
   favorites: FavoriteControls
   onClaimed: () => void
+  onDuplicates?: () => void
 }) {
   const { language, locale } = useLanguage()
   const ru = language === "ru"
@@ -281,6 +283,9 @@ export default function DailyPack({
           <div className="ritual-daily-receipt" role="status">
             <p>{ru ? "Карточки сохранены в коллекции." : "Cards saved to your collection."}</p>
             <PackReveal key={receipt.id} receipt={receipt} favorites={favorites} />
+            {onDuplicates && receipt.items.some((item) => item.duplicate) && (
+              <button onClick={onDuplicates}>{ru ? "К дубликатам" : "View duplicates"}</button>
+            )}
           </div>
         )}
       </div>

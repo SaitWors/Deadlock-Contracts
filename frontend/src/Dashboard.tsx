@@ -6,6 +6,8 @@ import { NightshiftNav } from "./nightshift-layout"
 import ProfileStudio from "./ProfileStudio"
 import ContractRelay from "./ContractRelay"
 import BureauHeader from "./BureauHeader"
+import soulsIcon from "./souls/souls.png"
+import "./souls/souls-chip.css"
 import AccountMenu from "./AccountMenu"
 import BureauBottomNav from "./BureauBottomNav"
 import BureauOnboarding from "./foundation/BureauOnboarding"
@@ -58,6 +60,8 @@ import {
 } from "./i18n"
 
 const ArchivePage = lazy(() => import("./archive/ArchivePage"))
+const SoulWallet = lazy(() => import("./souls/SoulWallet"))
+const SoulsAdmin = lazy(() => import("./souls/SoulsAdmin"))
 const BureauGuide = lazy(() => import("./BureauGuide"))
 const CardReviewDesk = lazy(() => import("./admin/CardReviewDesk"))
 const FoundationAnalytics = lazy(() => import("./admin/FoundationAnalytics"))
@@ -620,6 +624,7 @@ type AdminSystem = {
 }
 type AdminSection =
   | "foundation_analytics"
+  | "souls"
   | "hero_votes"
   | "overview"
   | "users"
@@ -641,6 +646,7 @@ type AdminSection =
 
 const ADMIN_SECTION_PERMISSIONS: Record<AdminSection, string> = {
   foundation_analytics: "admin.overview.read",
+  souls: "*",
   hero_votes: "hero_votes.read",
   overview: "admin.overview.read",
   users: "users.read",
@@ -664,6 +670,7 @@ const ADMIN_SECTION_PERMISSIONS: Record<AdminSection, string> = {
 const ADMIN_SECTION_ORDER: Array<[AdminSection, string]> = [
   ["overview", "Обзор"],
   ["foundation_analytics", "Аналитика"],
+  ["souls", "Экономика душ"],
   ["users", "Игроки"],
   ["reviews", "Проверки"],
   ["bureau_reports", "Бюро игроков"],
@@ -1034,6 +1041,12 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
   const heroVotes = useHeroVotes()
   const [user, setUser] = useState(initialSession.user)
   const [archiveRevision, setArchiveRevision] = useState(0)
+  const [walletOpen, setWalletOpen] = useState(false)
+  const [focusDuplicates, setFocusDuplicates] = useState(0)
+  const openDuplicates = () => {
+    setFocusDuplicates((value) => value + 1)
+    setTab("collection")
+  }
   const [csrf] = useState(initialSession.csrf_token)
   const tabFromLocation = (): Tab => {
     const hash = window.location.hash.slice(1).split("/")[0]
@@ -1072,6 +1085,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     () => window.location.hash.match(/^#bureaus\/([a-z0-9-]{3,32})$/)?.[1] || "",
   )
   const setTab = useCallback((next: Tab) => {
+    if (next !== "collection") setFocusDuplicates(0)
     setTabState(next)
     setCompanionLink(false)
     window.location.hash = next === "leaderboard" ? "leaderboards" : next
@@ -1175,7 +1189,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     user.id,
     "/api/foundation/overview",
     archiveRevision,
-    tab === "home",
+    tab === "home" || tab === "active",
   )
   const daily = useOverviewResource<DailyOverview>(
     user.id,
@@ -1185,6 +1199,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
   )
   const banner = useFoundationBanner(user.id, tab === "home")
   const recordCompletionView = (boardId: string) => {
+    overview.retry()
     const updated = [...seenResults.filter((id) => id !== boardId), boardId].slice(-24)
     setSeenResults(updated)
     try {
@@ -1757,6 +1772,20 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
           }}
         />
       )}
+      {walletOpen && overview.data?.souls && (
+        <Suspense fallback={null}>
+          <SoulWallet
+            wallet={overview.data.souls}
+            revision={archiveRevision}
+            close={() => setWalletOpen(false)}
+            navigate={(view) => {
+              setWalletOpen(false)
+              if (view === "collection") openDuplicates()
+              else setTab(view)
+            }}
+          />
+        </Suspense>
+      )}
       <BureauHeader
         breadcrumb={pageLabels[tab]}
         onHelp={() => setTab("help")}
@@ -1779,6 +1808,19 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
         }
         actions={
           <>
+            {overview.data?.souls && (
+              <button
+                type="button"
+                className="dc-ghost souls-balance souls-chip"
+                onClick={() => setWalletOpen(true)}
+                aria-label={`${language === "ru" ? "Кошелёк душ" : "Souls wallet"} · ${overview.data.souls.balance.toLocaleString()}`}
+              >
+                <img src={soulsIcon} alt="" width="14" height="25" />
+                {overview.data.souls.balance.toLocaleString(language, {
+                  notation: overview.data.souls.balance < 10000 ? "standard" : "compact",
+                })}
+              </button>
+            )}
             <button
               className={`dc-companion-chip ${
                 companion?.online ? "online" : companion?.paired ? "paired" : ""
@@ -2689,6 +2731,8 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                 mode={tab as "packs" | "collection" | "all-collection"}
                 onNavigate={setTab}
                 onCollectionChange={() => setArchiveRevision((value) => value + 1)}
+                focusDuplicates={focusDuplicates}
+                onDuplicates={openDuplicates}
               />
             </Suspense>
           )}
@@ -3623,7 +3667,9 @@ function AdminConsole({
     )
 
   const sections = ADMIN_SECTION_ORDER.filter(([key]) =>
-    hasAdminPermission(auth.permissions, ADMIN_SECTION_PERMISSIONS[key]),
+    key === "souls"
+      ? auth.admin.access_role === "OWNER"
+      : hasAdminPermission(auth.permissions, ADMIN_SECTION_PERMISSIONS[key]),
   )
   const kv = (data: Record<string, unknown>) =>
     Object.entries(data).map(([key, value]) => (
@@ -3681,6 +3727,12 @@ function AdminConsole({
           ))}
         </select>
       </label>
+
+      {section === "souls" && auth.admin.access_role === "OWNER" && (
+        <Suspense fallback={<p role="status">{copy("Загрузка аналитики…")}</p>}>
+          <SoulsAdmin csrf={csrf} />
+        </Suspense>
+      )}
 
       {section === "foundation_analytics" && (
         <Suspense fallback={<p role="status">{copy("Загрузка аналитики…")}</p>}>

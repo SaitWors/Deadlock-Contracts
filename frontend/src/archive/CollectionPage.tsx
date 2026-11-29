@@ -1,5 +1,5 @@
 import Icon from "../icons/Icon"
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import { request, useResource } from "../community/api"
 import { useLanguage } from "../i18n"
 import { Pager } from "./ArchivePage"
@@ -7,6 +7,7 @@ import CardSurface from "./CardSurface"
 import { FavoriteButton, FavoriteError, type FavoriteControls } from "./favorites"
 import {
   RANKS,
+  type Card,
   type EconomyScope,
   type Inventory,
   type Meta,
@@ -14,6 +15,10 @@ import {
   type Showcase,
 } from "./types"
 import PackReveal from "./PackReveal"
+import { SOULS, type CollectionSouls } from "../souls/types"
+import soulIcon from "../souls/souls.png"
+
+const ExtractDialog = lazy(() => import("../souls/ExtractDialog"))
 
 export default function CollectionPage({
   csrf,
@@ -21,14 +26,18 @@ export default function CollectionPage({
   revision,
   favorites,
   scope,
+  focusDuplicates = 0,
+  onExtracted,
 }: {
   csrf: string
   meta: Meta
   revision: number
   favorites: FavoriteControls
   scope: EconomyScope
+  focusDuplicates?: number
+  onExtracted?: () => void
 }) {
-  const { language } = useLanguage()
+  const { language, locale } = useLanguage()
   const ru = language === "ru"
   const [hero, setHero] = useState("")
   const [rank, setRank] = useState("")
@@ -43,8 +52,20 @@ export default function CollectionPage({
   const [notice, setNotice] = useState("")
   const [historyOffset, setHistoryOffset] = useState(0)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
+  const [duplicatesOnly, setDuplicatesOnly] = useState(Boolean(focusDuplicates))
+  const [extract, setExtract] = useState<{ card: Card | null; count: number } | null>(null)
+  const [excluded, setExcluded] = useState<string[]>([])
+  const souls = useResource<CollectionSouls>(`${SOULS}/collection?refresh=${revision}`)
+  const collection =
+    scope === "REAL" && typeof souls.data?.published_owned === "number" ? souls.data : null
+  useEffect(() => {
+    if (focusDuplicates) {
+      setDuplicatesOnly(true)
+      setOffset(0)
+    }
+  }, [focusDuplicates])
   const inventory = useResource<Inventory>(
-    `/api/archive/inventory?hero=${hero}${rank ? `&rank=${rank}` : ""}&q=${encodeURIComponent(search)}&offset=${offset}&refresh=${revision}&favorites_only=${favoritesOnly}&scope=${scope}`,
+    `/api/archive/inventory?hero=${hero}${rank ? `&rank=${rank}` : ""}&q=${encodeURIComponent(search)}&offset=${offset}&refresh=${revision}&favorites_only=${favoritesOnly}&scope=${scope}&duplicates_only=${duplicatesOnly}`,
   )
   const coverage = useResource<{ items: { hero: string; rank: string; count: number }[] }>(
     `/api/archive/inventory/coverage?refresh=${revision}&scope=${scope}`,
@@ -138,7 +159,39 @@ export default function CollectionPage({
               </span>
             ))}
           </div>
-          <p>{ru ? "Твоя коллекция. Твой почерк." : "Your collection. Your signature."}</p>
+          {collection && (
+            <div>
+              <p>
+                {ru ? "Опубликованный каталог" : "Published catalogue"} ·{" "}
+                {collection.published_owned.toLocaleString(locale)} /{" "}
+                {collection.total.toLocaleString(locale)}
+              </p>
+              <div className="archive-coverage">
+                {meta.ranks
+                  .filter((rank) => collection.ranks[rank])
+                  .map((rank) => (
+                    <span key={rank} data-filled={collection.ranks[rank].owned > 0}>
+                      {rank}{" "}
+                      <b>
+                        {collection.ranks[rank].owned} / {collection.ranks[rank].total}
+                      </b>
+                    </span>
+                  ))}
+              </div>
+              <p>
+                {ru ? "Лишних экземпляров" : "Extra copies"} ·{" "}
+                {collection.duplicates.toLocaleString(locale)}
+              </p>
+              {collection.extraction_enabled && (
+                <p className="souls-balance">
+                  <img src={soulIcon} alt="" width="14" height="25" />
+                  {ru ? "Доступно для извлечения" : "Available to extract"} ·{" "}
+                  {collection.extractable.toLocaleString(locale)} / +
+                  {collection.potential.toLocaleString(locale)} {ru ? "душ" : "Souls"}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
       {scope === "REAL" && (
@@ -243,6 +296,34 @@ export default function CollectionPage({
         />
         {ru ? "Только избранное" : "Favorites only"}
       </label>
+      {scope === "REAL" && (
+        <div className="archive-actions">
+          <label className="archive-check">
+            <input
+              type="checkbox"
+              checked={duplicatesOnly}
+              onChange={(event) => {
+                setDuplicatesOnly(event.target.checked)
+                setOffset(0)
+              }}
+            />
+            {ru ? "Дубликаты" : "Duplicates"}
+          </label>
+          {collection?.extraction_enabled && collection.extractable > 0 && (
+            <button
+              type="button"
+              onClick={() => setExtract({ card: null, count: collection.extractable })}
+            >
+              {ru ? "Извлечь души из дубликатов" : "Extract Souls from duplicates"}
+            </button>
+          )}
+          {excluded.length > 0 && (
+            <button type="button" onClick={() => setExcluded([])}>
+              {ru ? "Снять исключения" : "Clear exclusions"} · {excluded.length}
+            </button>
+          )}
+        </div>
+      )}
       {hero && (
         <>
           <p>
@@ -273,46 +354,99 @@ export default function CollectionPage({
           <Icon name="layers" size={30} />
           <h3>{ru ? "Место для новой истории" : "Room for a new story"}</h3>
           <p>
-            {favoritesOnly
+            {duplicatesOnly
               ? ru
-                ? "В избранном пока нет подходящих карточек. Отметь понравившиеся звёздочкой в коллекции или при открытии конверта."
-                : "No matching favorites. Star a card in your collection or while opening an envelope."
-              : ru
-                ? "Здесь пока нет карточек. Получи бесплатный ежедневный конверт."
-                : "No matching cards yet. Claim your free daily pack."}
+                ? "Подходящих дубликатов пока нет."
+                : "No matching duplicates yet."
+              : favoritesOnly
+                ? ru
+                  ? "В избранном пока нет подходящих карточек. Отметь понравившиеся звёздочкой в коллекции или при открытии конверта."
+                  : "No matching favorites. Star a card in your collection or while opening an envelope."
+                : ru
+                  ? "Здесь пока нет карточек. Получи бесплатный ежедневный конверт."
+                  : "No matching cards yet. Claim your free daily pack."}
           </p>
         </div>
       )}
       <div className="archive-grid">
-        {inventory.data?.items.map((item) => (
-          <article
-            key={item.card.id}
-            className="archive-collection-item"
-            data-selected={selected.includes(item.card.id)}
-          >
-            <CardSurface card={item.card} />
-            <h3 className="archive-item-title">{item.card.title}</h3>
-            <p>
-              {ru ? "Экземпляров" : "Copies"}: {item.quantity}
-              {item.test_count > 0
-                ? ` · ${ru ? "тестовых" : "test copies"}: ${item.test_count}`
-                : ""}
-            </p>
-            <FavoriteButton controls={favorites} cardId={item.card.id} />
-            {scope === "REAL" && (
-              <label className="archive-check">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(item.card.id)}
-                  disabled={saving || (!selected.includes(item.card.id) && selected.length >= 3)}
-                  onChange={() => toggle(item.card.id)}
-                />
-                {ru ? "В витрину профиля" : "Feature on profile"}
-              </label>
-            )}
-          </article>
-        ))}
+        {inventory.data?.items.map((item) => {
+          const extras = collection?.designs[item.card.id]
+          return (
+            <article
+              key={item.card.id}
+              className="archive-collection-item"
+              data-selected={selected.includes(item.card.id)}
+            >
+              <CardSurface card={item.card} />
+              <h3 className="archive-item-title">{item.card.title}</h3>
+              <p>
+                {ru ? "Экземпляров" : "Copies"}: {item.quantity}
+                {item.test_count > 0
+                  ? ` · ${ru ? "тестовых" : "test copies"}: ${item.test_count}`
+                  : ""}
+              </p>
+              {extras && (
+                <div>
+                  <p className="souls-balance">
+                    <img src={soulIcon} alt="" width="14" height="25" />
+                    {extras.count} {ru ? "для извлечения" : "eligible"} · +
+                    {extras.amount.toLocaleString(locale)}
+                  </p>
+                  <div className="archive-actions">
+                    <button
+                      type="button"
+                      onClick={() => setExtract({ card: item.card, count: extras.count })}
+                    >
+                      {ru ? "Извлечь души" : "Extract Souls"}
+                    </button>
+                  </div>
+                  <label className="archive-check">
+                    <input
+                      type="checkbox"
+                      checked={excluded.includes(item.card.id)}
+                      onChange={(event) =>
+                        setExcluded((values) =>
+                          event.target.checked
+                            ? [...values, item.card.id]
+                            : values.filter((id) => id !== item.card.id),
+                        )
+                      }
+                    />
+                    {ru ? "Пропустить при массовом извлечении" : "Exclude from bulk extraction"}
+                  </label>
+                </div>
+              )}
+              <FavoriteButton controls={favorites} cardId={item.card.id} />
+              {scope === "REAL" && (
+                <label className="archive-check">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(item.card.id)}
+                    disabled={saving || (!selected.includes(item.card.id) && selected.length >= 3)}
+                    onChange={() => toggle(item.card.id)}
+                  />
+                  {ru ? "В витрину профиля" : "Feature on profile"}
+                </label>
+              )}
+            </article>
+          )
+        })}
       </div>
+      {extract && (
+        <Suspense fallback={<p role="status">{ru ? "Загрузка…" : "Loading…"}</p>}>
+          <ExtractDialog
+            card={extract.card}
+            maxCount={extract.count}
+            exclusions={excluded}
+            csrf={csrf}
+            close={() => setExtract(null)}
+            onDone={() => {
+              setOffset(0)
+              onExtracted?.()
+            }}
+          />
+        </Suspense>
+      )}
       {inventory.data && (
         <Pager offset={offset} total={inventory.data.total} size={18} setOffset={setOffset} />
       )}

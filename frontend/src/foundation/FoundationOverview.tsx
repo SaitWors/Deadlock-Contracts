@@ -415,6 +415,15 @@ export default function FoundationOverview({
             <dd>{progression ? progression.xp_to_next.toLocaleString(locale) + " XP" : "—"}</dd>
           </div>
         </dl>
+        {summary.data?.souls?.features.rewards && (
+          <small>
+            {summary.data.souls.reward_today
+              ? ru
+                ? "Души за сегодняшнее дело получены"
+                : "Today's case reward was claimed"
+              : `+${summary.data.souls.case_reward} ${ru ? "душ за первое успешное дело UTC" : "Souls for the first successful case today (UTC)"}`}
+          </small>
+        )}
       </section>
       {progressionError && <ResourceNotice stale={!!progression} retry={retryProgression} />}
       <div className="foundation-tiles">
@@ -467,7 +476,13 @@ export default function FoundationOverview({
           icon="mail"
           label={ru ? "Ежедневный конверт" : "Daily pack"}
           title={packTitle}
-          description={resetMessage}
+          description={
+            summary.data?.souls?.envelope_available
+              ? ru
+                ? "Доступен дополнительный конверт за души"
+                : "An extra Souls envelope is available"
+              : resetMessage
+          }
           action={packAction}
           onClick={() => onNavigate("packs")}
           art="/static/assets/ritual/sealed-scroll.webp"
@@ -490,7 +505,10 @@ export default function FoundationOverview({
           description={
             collection
               ? collection.designs.toLocaleString(locale) +
-                (ru ? " уникальных дизайнов" : " unique designs")
+                (ru ? " уникальных дизайнов" : " unique designs") +
+                (summary.data?.souls?.features.extraction && collection.items > collection.designs
+                  ? ` · ${ru ? "дубликатов" : "duplicates"} ${collection.items - collection.designs}`
+                  : "")
               : ru
                 ? "Карточки и избранное"
                 : "Cards and favorites"
