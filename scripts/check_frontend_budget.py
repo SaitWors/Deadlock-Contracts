@@ -16,13 +16,16 @@ LIMITS = {
     # Hero portraits stay separate assets.
     # The authenticated Relay telemetry chunk is loaded by the Relay admin tab.
     # Keep the original limit for every other chunk and cap this feature separately.
-    "javascript_total": 840_000,
-    "javascript_shared": 830_000,
+    # Soul Archive adds ~22 KB to the authenticated Dashboard and Archive
+    # integration and ~27 KB of separately loaded wallet, ledger, and effects.
+    "javascript_total": 895_000,
+    "javascript_shared": 855_000,
+    "javascript_souls": 31_000,
     "javascript_relay_scheduler": 10_000,
     "initial_javascript": 310_000,
     # Five themes, responsive Gwent board/hand and existing legacy surfaces.
     # Measured 468,676 B; retain a narrow 25 KB increase for the new stylesheet.
-    "css_total": 475_000,
+    "css_total": 478_000,
     "largest_image": 600_000,
     # Three mascot poses + four city/interior WebPs, all < 290 KB individually.
     # Measured 2.96 MB for every asset including fonts; artwork below fold is lazy.
@@ -30,6 +33,7 @@ LIMITS = {
 }
 IMAGE_SUFFIXES = {".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"}
 RELAY_SCHEDULER_ENTRY = "src/admin/RelayScheduler.tsx"
+SOULS_LAZY_ENTRIES = ("SoulWallet", "SoulsAdmin", "ExtractDialog", "SoulShatter")
 
 
 class EntryScripts(HTMLParser):
@@ -62,6 +66,28 @@ def relay_scheduler_size(dist: Path, entry: EntryScripts) -> int:
     return (dist / file).stat().st_size
 
 
+def souls_size(dist: Path, entry: EntryScripts) -> int:
+    manifest_path = dist / ".vite" / "manifest.json"
+    if not manifest_path.is_file():
+        return 0
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    files = set()
+    for name in SOULS_LAZY_ENTRIES:
+        chunk = manifest.get(f"src/souls/{name}.tsx")
+        if chunk is None:
+            continue
+        file = Path(chunk["file"])
+        if (file.parent != Path("assets") or not file.name.startswith(name + "-")
+                or file.suffix != ".js" or file.name in entry.paths or not chunk.get("isDynamicEntry")):
+            raise ValueError(f"{name} must remain a lazy Souls chunk")
+        files.add(file)
+    # The dialog is shared by the archive purchase, extraction and wallet.
+    files.update(path.relative_to(dist) for path in (dist / "assets").glob("SoulDialog-*.js"))
+    if any(file.name in entry.paths for file in files):
+        raise ValueError("Souls UI cannot be part of the public JavaScript entry")
+    return sum((dist / file).stat().st_size for file in files)
+
+
 def main() -> int:
     dist = Path(sys.argv[1] if len(sys.argv) > 1 else "frontend/dist").resolve()
     assets = dist / "assets"
@@ -78,6 +104,7 @@ def main() -> int:
         return 2
     try:
         relay_javascript = relay_scheduler_size(dist, entry)
+        souls_javascript = souls_size(dist, entry)
     except (KeyError, OSError, TypeError, ValueError) as error:
         print(f"[frontend-budget] {error}", file=sys.stderr)
         return 2
@@ -88,7 +115,8 @@ def main() -> int:
     assets_total = sum(path.stat().st_size for path in files)
     observed = {
         "javascript_total": javascript_total,
-        "javascript_shared": javascript_total - relay_javascript,
+        "javascript_shared": javascript_total - relay_javascript - souls_javascript,
+        "javascript_souls": souls_javascript,
         "javascript_relay_scheduler": relay_javascript,
         "initial_javascript": initial_javascript,
         "css_total": css_total,

@@ -268,7 +268,7 @@ test("review language changes retain queue filters and their API codes", async (
   await api.act(async () => root.unmount())
 })
 
-test("the admin console keeps all 19 sections and the selected user filter when language changes", async () => {
+test("the admin console keeps all 20 sections and the selected user filter when language changes", async () => {
   const requests = []
   const { w, doc, api } = runtime(async (url) => {
     requests.push(url)
@@ -305,6 +305,7 @@ test("the admin console keeps all 19 sections and the selected user filter when 
   const expectedSections = [
     "overview",
     "foundation_analytics",
+    "souls",
     "users",
     "reviews",
     "bureau_reports",
@@ -335,7 +336,8 @@ test("the admin console keeps all 19 sections and the selected user filter when 
   assert.equal(doc.querySelector(".dc-admin-filterbar input").value, "Mandarin")
   assert.equal(doc.querySelector(".dc-admin-filterbar select").value, "MODERATOR")
   assert.deepEqual(sections(), expectedSections)
-  assert.equal(doc.querySelectorAll(".dc-admin-tabs button").length, 19)
+  assert.equal(doc.querySelectorAll(".dc-admin-tabs button").length, 20)
+  assert.ok(button(doc, "Souls Economy"))
   assert.ok(button(doc, "Hero votes"))
   assert.ok(button(doc, "Analytics"))
   await api.act(async () => button(doc, "Apply").click())
