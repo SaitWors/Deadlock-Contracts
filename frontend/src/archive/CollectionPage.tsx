@@ -146,19 +146,21 @@ export default function CollectionPage({
               <small>{ru ? "уникальных дизайнов" : "unique designs"}</small>
             </span>
           </div>
-          <div className="archive-rarity-summary">
-            {(["S", "SS", "SSS"] as const).map((value) => (
-              <span key={value} data-rank={value}>
-                <b>{value}</b>
-                <small>
-                  {coverage
-                    .data!.items.filter((item) => item.rank === value)
-                    .reduce((total, item) => total + item.count, 0)}{" "}
-                  {ru ? "шт." : "owned"}
-                </small>
-              </span>
-            ))}
-          </div>
+          {!collection && (
+            <div className="archive-rarity-summary">
+              {(["S", "SS", "SSS"] as const).map((value) => (
+                <span key={value} data-rank={value}>
+                  <b>{value}</b>
+                  <small>
+                    {coverage
+                      .data!.items.filter((item) => item.rank === value)
+                      .reduce((total, item) => total + item.count, 0)}{" "}
+                    {ru ? "шт." : "owned"}
+                  </small>
+                </span>
+              ))}
+            </div>
+          )}
           {collection && (
             <div>
               <p>

@@ -182,3 +182,81 @@ def test_case_reward_uses_confirmed_utc_day_and_can_be_reversed(community, owner
     assert owner[1].post(correction, json={"reason": "Cancelled match result"}).json() == first
     assert wallet(client)["balance"] == 15
     assert "souls_reward" not in client.get(f"/api/boards/{earliest[0]}/completion").json()
+
+
+def test_extraction_rejects_stale_previews_and_untrusted_provenance(community, owner):
+    from app.models import ArchiveFavorite, ArchiveShowcase
+
+    factory, player = community
+    uid, client = player()
+    _, stranger = player()
+    design = published(factory, "C")
+    pack(owner[1], design, draws=2)
+    flags(owner[1], extraction_enabled=True)
+    receipt = claim(client).json()
+    item_id = receipt["items"][0]["id"]
+    assert quote(stranger, item_id=item_id).status_code == 409
+    assert quote(client, item_id=item_id, scope="SANDBOX").status_code == 422
+    assert quote(client, item_id=item_id, amount=90).status_code == 422
+    first = quote(client, item_id=item_id).json()
+    assert first["amount"] == 15
+    with factory() as db:
+        db.add(ArchiveFavorite(user_id=uid, card_id=design))
+        db.add(ArchiveShowcase(user_id=uid, card_ids=[design]))
+        operation, _ = archive_packs.begin(db, uid, "OWNER_CARD", uuid4(), {}, scope="REAL")
+        manual = archive_packs.finish(db, operation, items=archive_packs.issue(db, operation, [db.get(ArchiveCard, design)]))
+    assert quote(client, item_id=manual["items"][0]["id"]).status_code == 409
+    assert extract(client, first["quote"], item_id=item_id).status_code == 409
+    fresh = quote(client, item_id=item_id).json()
+    token = client.headers.pop("X-CSRF-Token")
+    assert extract(client, fresh["quote"], item_id=item_id).status_code == 403
+    client.headers["X-CSRF-Token"] = token
+    flags(owner[1], duplicate_protection=False)
+    assert extract(client, fresh["quote"], item_id=item_id).status_code == 409
+    with factory() as db:
+        db.get(ArchiveCard, design).status = "ARCHIVED"
+        db.commit()
+    assert quote(client, item_id=item_id).status_code == 409
+    with factory() as db:
+        assert db.get(ArchiveItem, item_id).state == "OWNED"
+        assert db.get(ArchiveFavorite, (uid, design))
+        assert db.get(ArchiveShowcase, uid).card_ids == [design]
+        assert not db.scalars(select(ArchiveOperation).where(ArchiveOperation.kind == "SOUL_EXTRACTION")).all()
+
+
+def test_envelope_rolls_back_debit_and_grant_before_commit(community, owner, monkeypatch):
+    import pytest
+    from app.services import souls
+    from app.soul_models import SoulLedgerEntry
+
+    factory, player = community
+    uid, client = player()
+    cid = published(factory, "F")
+    pack(owner[1], cid)
+    flags(owner[1], envelopes_enabled=True)
+    with factory() as db:
+        souls.add_entry(db, uid, "EXTRACTION", str(uuid4()), 199, "souls-v1", data={"ranks": {}})
+        db.commit()
+    assert buy(client).json()["detail"] == "SOUL_DAILY_REQUIRED"
+    claim(client)
+    assert buy(client).json()["detail"] == "SOUL_INSUFFICIENT_BALANCE"
+    with factory() as db:
+        souls.add_entry(db, uid, "EXTRACTION", str(uuid4()), 1, "souls-v1", data={"ranks": {}})
+        db.commit()
+    key = str(uuid4())
+    with monkeypatch.context() as patch:
+        def interrupt(*args, **kwargs):
+            raise RuntimeError("test: delivery interrupted")
+        patch.setattr(souls, "finish_receipt", interrupt)
+        with pytest.raises(RuntimeError, match="delivery interrupted"):
+            buy(client, key)
+    with factory() as db:
+        assert len(db.scalars(select(ArchiveItem).where(ArchiveItem.user_id == uid)).all()) == 2
+        assert db.scalar(select(SoulLedgerEntry.id).where(SoulLedgerEntry.kind == "ENVELOPE")) is None
+        assert db.scalar(select(ArchiveOperation.id).where(ArchiveOperation.kind == "SOULS_PACK")) is None
+    assert wallet(client)["balance"] == 200
+    paid = buy(client, key)
+    assert paid.status_code == 200
+    assert paid.json()["balance_after"] == 0
+    assert len(paid.json()["items"]) == 2
+    assert client.get(URL + "/envelope").json()["operation_id"] == paid.json()["id"]

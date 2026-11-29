@@ -1,4 +1,8 @@
 .souls-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
   color: var(--ns-text);
   background: var(--ns-surface);
   border: 1px solid var(--ns-line);

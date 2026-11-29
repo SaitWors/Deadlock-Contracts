@@ -37,8 +37,16 @@ const perimeter: Point[] = [
 ]
 const shorterOutline = new Set([0, 2, 3, 5, 6, 8, 9, 11])
 
-export function makeShards(simplified: boolean): Shard[] {
-  const outline = simplified ? perimeter.filter((_, index) => shorterOutline.has(index)) : perimeter
+function makeShards(simplified: boolean, dense: boolean): Shard[] {
+  const outline = simplified
+    ? perimeter.filter((_, index) => shorterOutline.has(index))
+    : perimeter.flatMap(([x, y], index) => {
+        const next = perimeter[(index + 1) % perimeter.length]
+        const point: Point = [x, y]
+        return dense && index % 3 === 0
+          ? [point, [mix(x, next[0], 0.52), mix(y, next[1], 0.52)] as Point]
+          : [point]
+      })
   const center: Point = [0.46, 0.53]
   const bends: Point[] = outline.map(([x, y], index) => {
     const depth = 0.42 + ((index * 7) % 11) * 0.035
@@ -114,14 +122,17 @@ function seal(
   y: number,
   radius: number,
   progress: number,
+  intensity: number,
 ) {
   ctx.save()
   ctx.strokeStyle = "#8ed3b9"
-  ctx.globalAlpha = Math.sin(Math.PI * clamp(progress / 0.82)) * 0.34
+  ctx.globalAlpha = Math.sin(Math.PI * clamp(progress / 0.82)) * (0.26 + intensity * 0.065)
   ctx.lineWidth = 1.4
-  ctx.beginPath()
-  ctx.arc(x, y, radius, 0, Math.PI * 2)
-  ctx.stroke()
+  for (let ring = 0; ring < intensity; ring++) {
+    ctx.beginPath()
+    ctx.arc(x, y, radius * (1 + ring * 0.1), 0, Math.PI * 2)
+    ctx.stroke()
+  }
   ctx.beginPath()
   for (let index = 0; index < 5; index++) {
     const angle = -Math.PI / 2 + (index * Math.PI * 4) / 5 + progress * 0.5
@@ -169,11 +180,12 @@ export function animateSoulShatter(
   })
   const soul = new Image()
   soul.src = iconURL
-  const shards = makeShards(lite || cards.length > 1)
+  const highest = cards[0].rank
+  const intensity = ({ S: 1, SS: 2, SSS: 3 } as Partial<Record<Rank, number>>)[highest] ?? 0
+  const shards = makeShards(lite || cards.length > 1, highest === "SSS")
   const cardHeight = Math.min(height * 0.58, width * 0.47)
   const cardWidth = (cardHeight * 2) / 3
-  const duration = soulDuration(cards[0].rank)
-  const ceremonial = duration >= 1400
+  const duration = soulDuration(highest)
   const volume = duration >= 1100
   let textures: HTMLCanvasElement[] = []
   let animation = 0
@@ -186,7 +198,8 @@ export function animateSoulShatter(
     started ||= now
     const value = clamp((now - started) / duration)
     ctx.clearRect(0, 0, width, height)
-    if (ceremonial) seal(ctx, width / 2, height * 0.46, cardHeight * 0.65, value)
+    if (intensity)
+      seal(ctx, width / 2, height * 0.46, cardHeight * 0.65, value, lite ? 1 : intensity)
     textures.forEach((bitmap, stack) => {
       const lag = stack * 0.028
       const p = clamp((value - lag) / (1 - lag))
@@ -207,7 +220,7 @@ export function animateSoulShatter(
           const [cx, cy] = shard.center
           if (p < 0.33) {
             ctx.strokeStyle = `rgba(174, 231, 208, ${cracks * 0.78})`
-            ctx.lineWidth = 0.55 + cracks * 0.65
+            ctx.lineWidth = 0.55 + cracks * (duration >= 900 ? 0.9 : 0.55)
             polygon(ctx, shard.points, cardWidth, cardHeight)
             ctx.stroke()
             return
@@ -249,7 +262,7 @@ export function animateSoulShatter(
         const sy = mix(py, height - 3, flight) - bend * (15 + (i % 6) * 5)
         ctx.globalAlpha = Math.sin(Math.PI * flight) ** 0.38
         const radius = (1.25 + (i % 4) * 0.4) * (1 - flight * 0.62)
-        if (ceremonial && !lite && i % 9 === 0 && soul.naturalWidth) {
+        if (intensity && !lite && i % (12 - intensity * 2) === 0 && soul.naturalWidth) {
           ctx.drawImage(soul, sx - 3, sy - 5, 6, 11)
         } else {
           ctx.fillStyle = i % 3 ? "#8dd9be" : "#d8f1e7"
