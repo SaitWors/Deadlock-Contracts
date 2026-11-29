@@ -70,3 +70,48 @@ def choose_artwork(entries, rank, randbelow=None):
             cards = sorted(group["cards"])
             return cards[random_ticket(len(cards))]
     raise ValueError("Invalid random ticket")
+
+
+def choose_weighted(entries, randbelow):
+    ticket = randbelow(sum(entry["weight"] for entry in entries))
+    for entry in entries:
+        ticket -= entry["weight"]
+        if ticket < 0:
+            return entry
+    raise ValueError("Invalid random ticket")
+
+
+def draw_free_pack(config, owned=None, randbelow=None):
+    """Draw ranks from the published revision before filtering artwork."""
+    random_ticket = randbelow or secrets.randbelow
+    entries = config["entries"]
+    typed = config.get("rule_version") == RULE_VERSION
+    slots = config["slots"] if typed else [None] * config["draws"]
+    groups = {}
+    for entry in entries:
+        groups.setdefault(entry["rank"], []).append(entry)
+    legacy_ranks = [{"rank": rank, "weight": sum(row["weight"] for row in group)}
+                    for rank, group in groups.items()]
+    counters = dict.fromkeys(THRESHOLDS, 0)
+    picked = set()
+    results = []
+    for slot in slots:
+        draw = {}
+        if typed:
+            draw, counters = draw_slot(slot, counters, random_ticket)
+            rank = draw["rank"]
+        elif owned is None:
+            results.append((choose_weighted(entries, random_ticket)["card_id"], draw))
+            continue
+        else:
+            rank = choose_weighted(legacy_ranks, random_ticket)["rank"]
+        candidates = groups[rank]
+        if owned is not None:
+            fresh = [row for row in candidates if row["card_id"] not in picked]
+            unseen = [row for row in fresh if row["card_id"] not in owned]
+            candidates = unseen or fresh or candidates
+        card_id = (choose_artwork(candidates, rank, random_ticket) if typed
+                   else choose_weighted(candidates, random_ticket)["card_id"])
+        picked.add(card_id)
+        results.append((card_id, draw))
+    return results
