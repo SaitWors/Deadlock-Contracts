@@ -3158,9 +3158,9 @@ def dispatch_outbox(db: Session) -> bool:
     ]
     # Emergency freeze: reward events remain durable and visible in Admin,
     # while unrelated review notifications can continue to flow.
+    from .services import soul_case_rewards
     if not settings.reward_settlement_enabled:
-        filters.append(OutboxEvent.event_type != "assignment.settled")
-        filters.append(OutboxEvent.event_type != "coin.reward")
+        filters.append(OutboxEvent.event_type.not_in(("assignment.settled", "coin.reward", soul_case_rewards.EVENT_TYPE)))
     if not getattr(settings, "coin_rewards_enabled", False):
         filters.append(OutboxEvent.event_type != "coin.reward")
 
@@ -3241,6 +3241,8 @@ def dispatch_outbox(db: Session) -> bool:
             )
             if board_id:
                 maybe_capture_result(db, board_id)
+        elif event.event_type == soul_case_rewards.EVENT_TYPE:
+            soul_case_rewards.deliver(db, event.payload)
         elif event.event_type == "coin.reward":
             from .services.coin_rewards import deliver_entitlement
             deliver_entitlement(db, event.payload["entitlement_id"])

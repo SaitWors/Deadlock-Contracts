@@ -17,6 +17,7 @@ from .models import (
     User,
     utcnow,
 )
+from .services import souls
 from .services.auth import require_user
 from .services.bureau_operations import TEMPLATES, aware
 from .services.progression import TRUSTED_REWARD_SOURCES
@@ -125,8 +126,15 @@ def overview_summary(db: Session, user_id: str, now: datetime) -> dict:
         ArchiveOperation.kind == "DAILY_PACK",
         ArchiveOperation.benefit_key.is_not(None),
     )
+    wallet = souls.wallet(db, user_id)
+    show_wallet = wallet["has_activity"] or any(wallet["features"].values())
+    soul_summary = {
+        **wallet,
+        "envelope_available": wallet["features"]["envelopes"] and souls.envelope_status(db, user_id)["available"],
+    } if show_wallet else None
     return {
         "completed_cases": completed_cases,
+        **({"souls": soul_summary} if soul_summary else {}),
         "weekly": [{"date": day, **counts} for day, counts in days.items()],
         "collection": {"items": items, "designs": designs},
         "bureau": bureau_summary,

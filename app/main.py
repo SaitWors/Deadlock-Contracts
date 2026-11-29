@@ -1420,11 +1420,13 @@ from .archive import build_router as build_archive_router
 
 from .archive_packs import build_router as build_archive_packs_router
 from .coin_rewards import build_router as build_coin_rewards_router
+from .souls import build_router as build_souls_router
 
 # Specific acquisition routes precede the existing card author-action route.
 app.include_router(build_archive_packs_router(_require_permission, _effective_access_role, _require_reward_owner))
 app.include_router(build_archive_router(_require_permission, _effective_access_role))
 app.include_router(build_coin_rewards_router(_require_permission))
+app.include_router(build_souls_router(_require_owner))
 from .card_battle import build_router as build_card_battle_router
 from .arena_metrics import build_router as build_arena_metrics_router
 from .foundation_analytics import build_router as build_foundation_analytics_router

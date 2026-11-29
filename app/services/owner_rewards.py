@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..models import ArchiveCard, ArchiveOperation, ArchivePack, ArchivePackVersion
 from ..pack_models import ArchivePackGift
-from . import archive_packs as packs, pack_rules
+from . import archive_packs as packs
 from .arena_catalog_repair import is_pristine_arena_card
 
 
@@ -34,11 +34,7 @@ def _available_pool(db: Session, pack_id: str, *, revision=None, version=None):
         raise HTTPException(409, "Состав конверта недоступен / Pack content unavailable")
     entries = version.config["entries"]
     cards = packs.cards_for_pool(db, entries, lock=True)
-    if version.config.get("rule_version") == pack_rules.RULE_VERSION:
-        ready = packs.ready_v2_pool(db, entries, cards)
-    else:
-        ready = packs.ready_pool(entries, cards)
-    if not ready:
+    if not packs.free_pool_cards(db, version.config, cards):
         raise HTTPException(409, "Состав конверта недоступен / Pack content unavailable")
     return version, cards
 

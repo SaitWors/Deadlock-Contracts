@@ -5,6 +5,7 @@ import Icon from "../icons/Icon"
 import { readReceipt } from "./timeline"
 import { runFinale, type FinaleFrame, type Meter } from "./finale-motion"
 import type { CompletionReceipt, CompletionTask } from "./types"
+import soulIcon from "../souls/souls.png"
 import "./case-completion.css"
 
 type TaskState = "pending" | "flying" | "absorbed" | "breaking" | "broken"
@@ -266,6 +267,12 @@ export default function CaseCompletion({
                         <div className="cc-total">
                           {shown ? `${format(shown.value)} / ${format(shown.cost)} XP` : "— / — XP"}
                         </div>
+                        {!!receipt.souls_reward && (phase === "done" || staticResult) && (
+                          <p className="cc-souls">
+                            <img src={soulIcon} alt="" width="14" height="25" />+
+                            {format(receipt.souls_reward)} {ru ? "душ" : "Souls"}
+                          </p>
+                        )}
                       </div>
                     </div>
                     {impact.key > 0 && (

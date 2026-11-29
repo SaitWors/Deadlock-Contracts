@@ -65,3 +65,5 @@ html[data-motion="reduced"] .case-completion :is(.cf-impact,.cf-trail){display:n
 [data-static=true] [data-state=absorbed],[data-static=true] [data-state=broken]{visibility:visible}
 
 .case-completion[data-phase=levelup] .cc-level strong{font-size:1.8em;line-height:.5;color:var(--finale-flash);text-shadow:0 0 24px #e5ef9b80}
+
+.cc-souls{display:flex;align-items:center;gap:.35rem;margin:.5rem 0 0;color:#ade1cd;font-weight:700}.cc-souls img{object-fit:contain;height:18px;width:auto;image-rendering:pixelated}

@@ -1,0 +1,6 @@
+.bureau-account .souls-chip { display:flex; flex:none; font-variant-numeric:tabular-nums; align-items:center; gap:5px; white-space:nowrap; padding-inline:6px; min-width:0; min-height:34px; }
+.bureau-account .souls-chip img { height:21px; width:auto; image-rendering:pixelated; }
+@media (max-width: 390px) {
+  .bureau-account .souls-chip { gap:3px; padding-inline:4px; font-size:.72rem; }
+  .bureau-account .souls-chip img { height:16px; }
+}

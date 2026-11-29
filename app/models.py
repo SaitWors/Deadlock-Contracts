@@ -1308,3 +1308,4 @@ from . import relay_models as relay_models  # noqa: E402,F401
 from . import relay_measurement_models as relay_measurement_models  # noqa: E402,F401
 from . import foundation_analytics_models as foundation_analytics_models  # noqa: E402,F401
 from . import foundation_banner_models as foundation_banner_models  # noqa: E402,F401
+from . import soul_models as soul_models  # noqa: E402,F401

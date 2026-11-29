@@ -26,6 +26,7 @@ export type CompletionReceipt = {
   max_attempts: number
   tasks: CompletionTask[]
   total_xp: number
+  souls_reward?: number
   progression: {
     before: CompletionProgress | null
     after: CompletionProgress | null

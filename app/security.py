@@ -154,6 +154,10 @@ def _rate_rule(path: str) -> tuple[str, int, int] | None:
         return "foundation-events", 120, 60
     if path == "/api/admin/foundation-analytics":
         return "foundation-report", 15, 60
+    if path in {"/api/archive/souls/extract", "/api/archive/souls/extract/preview", "/api/archive/souls/envelope"}:
+        return "souls-actions", 40, 60
+    if path.startswith("/api/owner/archive/souls"):
+        return "souls-report", 20, 60
     if path == "/api/admin/auth/totp":
         return "admin-totp", 8, 600
     if path == "/api/matches/sync":
@@ -235,6 +239,8 @@ class RequestSecurityMiddleware:
         body_limit = settings.max_request_body_bytes
         if path == "/api/foundation/events":
             body_limit = min(body_limit, 1024)
+        if path.startswith("/api/archive/souls/extract"):
+            body_limit = min(body_limit, 24_000)
         if path.startswith("/api/internal/relay/"):
             body_limit = min(body_limit, 32768)
         content_length = headers.get("content-length")

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
 import { request } from "../community/api"
+import type { Wallet } from "../souls/types"
 
 export type OverviewSummary = {
   completed_cases: number
+  souls?: Wallet
   weekly: { date: string; cases: number; contracts: number; xp: number }[]
   collection: { items: number; designs: number }
   bureau: {

@@ -57,6 +57,7 @@ export function readReceipt(value: unknown, boardId: string): CompletionReceipt 
     ) ||
     new Set(r.tasks.map((task) => task.id)).size !== r.tasks.length ||
     !number(r.total_xp) ||
+    (r.souls_reward !== undefined && !number(r.souls_reward)) ||
     !r.progression ||
     !progress(r.progression.before) ||
     !progress(r.progression.after) ||

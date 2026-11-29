@@ -1,0 +1,5 @@
+.soul-shatter { text-align: center; }
+.soul-shatter canvas { display: block; width: 100%; height: clamp(185px, 44dvh, 350px); }
+.soul-shatter[data-complete="true"] canvas { display: none; }
+.soul-shatter .souls-balance { justify-content: center; padding-block: 10px; }
+.soul-shatter > button { margin-top: 8px; }
