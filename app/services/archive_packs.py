@@ -560,6 +560,27 @@ def _daily_operation(db, user_id, key):
                                                    ArchiveOperation.benefit_key == key))
 
 
+def free_pool_cards(db, config, cards=None):
+    entries = config["entries"]
+    collectible = collectible_pack_card
+    if cards is None:
+        # Check publication and artwork without transferring each image BLOB.
+        rows = db.execute(select(ArchiveCard, func.length(ArchiveCard.image_data)).where(
+            ArchiveCard.id.in_([entry["card_id"] for entry in entries])))
+        cards, sizes = {}, {}
+        for card, size in rows:
+            cards[card.id] = card
+            sizes[card.id] = size or 0
+        collectible = lambda card: collectible_pack_card(card, has_artwork=sizes[card.id] > 0)
+    if config.get("rule_version") == pack_rules.RULE_VERSION:
+        return cards if ready_v2_pool(db, entries, cards, collectible=collectible) else None
+    if ready_pool(entries, cards, collectible=collectible) and all(
+        cards[entry["card_id"]].rank == entry["rank"] for entry in entries
+    ):
+        return cards
+    return None
+
+
 def _daily_pool(db, *, lock=False, metadata_only=False):
     # Prefer the existing introductory release; otherwise use the oldest active
     # release. Skip unavailable releases rather than consuming the entitlement.
@@ -572,23 +593,9 @@ def _daily_pool(db, *, lock=False, metadata_only=False):
         if version is None:
             continue
         config = version.config
-        collectible = collectible_pack_card
-        if metadata_only:
-            # SQL checks for nonempty artwork without sending each pool BLOB
-            # to the public request. image_data stays deferred on each card.
-            rows = db.execute(select(ArchiveCard, func.length(ArchiveCard.image_data)).where(
-                ArchiveCard.id.in_([entry["card_id"] for entry in config["entries"]])))
-            cards = {}
-            image_sizes = {}
-            for card, image_size in rows:
-                cards[card.id] = card
-                image_sizes[card.id] = image_size or 0
-            collectible = lambda card: collectible_pack_card(card, has_artwork=image_sizes[card.id] > 0)
-        else:
-            cards = cards_for_pool(db, config["entries"], lock=lock)
-        ready = (ready_v2_pool(db, config["entries"], cards, lock=lock, collectible=collectible)
-                 if config.get("rule_version") == pack_rules.RULE_VERSION else ready_pool(config["entries"], cards, collectible=collectible))
-        if ready:
+        cards = None if metadata_only else cards_for_pool(db, config["entries"], lock=lock)
+        cards = free_pool_cards(db, config, cards)
+        if cards:
             return pack, version, cards
     return None
 
@@ -669,7 +676,8 @@ def free_pack_items(db, operation, version, cards, *, protect):
 
 
 def finish_free_pack(db, operation, version, cards, *, extra=None):
-    items, pack = free_pack_items(db, operation, version, cards, protect=True)
+    from .souls import state
+    items, pack = free_pack_items(db, operation, version, cards, protect=state(db).duplicate_protection)
     return finish(db, operation, items=items, extra={**(extra or {}), "pack": pack})
 
 
