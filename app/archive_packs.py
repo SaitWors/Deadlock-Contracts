@@ -220,11 +220,11 @@ def build_router(require_permission, effective_role, require_reward_owner):
     @router.get("/archive/inventory")
     def inventory(response: Response, hero: str = Query(default="", max_length=40), rank: Rank | None = None,
                   q: str = Query(default="", max_length=80), offset: int = Query(default=0, ge=0, le=100000),
-                  favorites_only: bool = False,
+                  favorites_only: bool = False, duplicates_only: bool = False,
                   scope: EconomyScope = "REAL",
                   user: User = Depends(require_user), db: Session = Depends(get_db)):
         no_store(response)
-        return service.inventory(db, user.id, hero, rank, q, offset, favorites_only, scope)
+        return service.inventory(db, user.id, hero, rank, q, offset, favorites_only, scope, duplicates_only)
 
     @router.get("/archive/favorites")
     def favorites(response: Response, scope: EconomyScope = "REAL",
@@ -259,7 +259,7 @@ def build_router(require_permission, effective_role, require_reward_owner):
                 user: User = Depends(require_user), db: Session = Depends(get_db)):
         no_store(response)
         statement = select(ArchiveOperation).where(ArchiveOperation.user_id == user.id, ArchiveOperation.scope == scope,
-                                                    ArchiveOperation.kind != "DAILY_PACK_REPLAY")
+                                                    ArchiveOperation.kind.not_in(("DAILY_PACK_REPLAY", "SOUL_EXTRACTION")))
         total = db.scalar(select(func.count()).select_from(statement.subquery()))
         rows = db.scalars(statement.order_by(ArchiveOperation.created_at.desc(), ArchiveOperation.id).offset(offset).limit(10)).all()
         return {"items": [service.receipt_payload(row) for row in rows], "total": total}

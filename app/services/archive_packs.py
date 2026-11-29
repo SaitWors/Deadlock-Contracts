@@ -488,7 +488,7 @@ def set_favorite(db, user_id, card_id, favorite, scope="REAL"):
     return {"card_id": card_id, "favorite": favorite}
 
 
-def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="REAL"):
+def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="REAL", duplicates_only=False):
     from ..battle_models import BattleItemReservation, BattleMatch
     reserved = select(BattleItemReservation.item_id).join(BattleMatch, BattleMatch.id == BattleItemReservation.match_id).where(
         BattleItemReservation.item_id == ArchiveItem.id, BattleMatch.status == "ACTIVE").exists()
@@ -508,6 +508,8 @@ def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="R
     if favorites_only:
         statement = statement.where(favorite)
     statement = statement.group_by(ArchiveCard.id)
+    if duplicates_only:
+        statement = statement.having(count > 1)
     total = db.scalar(select(func.count()).select_from(statement.subquery()))
     rows = db.execute(statement.order_by(ArchiveCard.hero, ArchiveCard.rank, ArchiveCard.title, ArchiveCard.id).offset(offset).limit(18)).all()
     metadata = battle_metadata(db, [row[0] for row in rows])

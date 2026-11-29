@@ -1,11 +1,15 @@
 """Souls policy, wallet accounting and purchases against the free envelope."""
+from collections import Counter
+from datetime import timedelta
 from types import MappingProxyType
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
 
-from ..models import ArchiveLedger, ArchivePack, ArchivePackVersion, AuditLog, utcnow
+from ..models import ArchiveLedger, ArchivePack, ArchivePackVersion, AuditLog, User, utcnow
 from ..soul_models import SoulEconomyState, SoulLedgerEntry
 from . import archive_packs as packs
 from .archive import MAX_BALANCE, aware, lock_user
@@ -25,7 +29,12 @@ def state(db, *, lock=None):
     statement = select(SoulEconomyState).where(SoulEconomyState.id == 1)
     if lock:
         statement = statement.with_for_update(read=lock == "shared").execution_options(populate_existing=True)
-    return db.scalar(statement) or SoulEconomyState(
+    row = db.scalar(statement)
+    if row is None and lock == "exclusive":
+        insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+        db.execute(insert(SoulEconomyState).values(id=1).on_conflict_do_nothing(index_elements=["id"]))
+        row = db.scalar(statement)
+    return row or SoulEconomyState(
         id=1, revision=1, policy_version=DEFAULT_VERSION, duplicate_protection=True,
         extraction_enabled=False, envelopes_enabled=False, rewards_enabled=False,
     )
@@ -68,9 +77,11 @@ def wallet(db, user_id):
     row = state(db)
     net = net_balance(db, user_id)
     correction = aliased(SoulLedgerEntry)
+    has_activity = bool(net or db.scalar(select(SoulLedgerEntry.id).where(
+        SoulLedgerEntry.user_id == user_id).limit(1)))
     return {
         "asset": "SOULS", "balance": max(net, 0), "debt": max(-net, 0),
-        "policy_version": row.policy_version, "case_reward": POLICIES[row.policy_version][1],
+        "policy_version": row.policy_version, "has_activity": has_activity, "case_reward": POLICIES[row.policy_version][1],
         "features": {"extraction": row.extraction_enabled, "envelopes": row.envelopes_enabled,
                      "rewards": row.rewards_enabled},
         "reward_today": bool(db.scalar(select(SoulLedgerEntry.id).where(
@@ -158,7 +169,7 @@ def _playable(db, version, *, lock=False):
 
 def envelope_status(db, user_id):
     policy = state(db)
-    _, _, reset, free, bought = _envelope_window(db, user_id)
+    day, _, reset, free, bought = _envelope_window(db, user_id)
     price = POLICIES[policy.policy_version][0]
     net = net_balance(db, user_id) if policy.envelopes_enabled else 0
     version = daily_version(db, free) if policy.envelopes_enabled and not bought else None
@@ -171,14 +182,14 @@ def envelope_status(db, user_id):
         "available": reason is None, "reason": reason, "price": price, "policy_revision": policy.revision,
         "pack_version": version.id if version else None,
         "operation_id": bought.id if bought else None, "request_key": bought.request_key if bought else None,
-        "next_reset_at": reset, "balance": max(0, net),
+        "next_reset_at": reset, "claim_day": day.isoformat(), "balance": max(0, net),
     }
 
 
 def purchase(db, user_id, payload):
     operation, replay = packs.begin(db, user_id, ENVELOPE, payload.request_key, {
         "price": payload.expected_price, "policy_revision": payload.policy_revision,
-        "pack_version": str(payload.pack_version),
+        "pack_version": str(payload.pack_version), "claim_day": payload.claim_day.isoformat(),
     })
     if replay:
         return packs.receipt_payload(operation)
@@ -189,6 +200,8 @@ def purchase(db, user_id, payload):
     if policy.revision != payload.policy_revision or price != payload.expected_price:
         raise HTTPException(409, "SOUL_POLICY_CHANGED")
     day, key, reset, free, existing = _envelope_window(db, user_id)
+    if payload.claim_day != day:
+        raise HTTPException(409, "SOUL_OFFER_EXPIRED")
     if free is None:
         raise HTTPException(409, "SOUL_DAILY_REQUIRED")
     if existing:
@@ -224,4 +237,41 @@ def legacy_audit(db):
                     for scope, reason, count, net in db.execute(select(
                         ArchiveLedger.scope, ArchiveLedger.reason, func.count(), func.sum(ArchiveLedger.delta),
                     ).group_by(ArchiveLedger.scope, ArchiveLedger.reason))],
+    }
+
+
+def report(db, days):
+    start = utcnow() - timedelta(days=days)
+    ledger = SoulLedgerEntry
+    balances = select(ledger.user_id, func.sum(ledger.delta).label("net")).group_by(ledger.user_id).subquery()
+    circulating, holders, debt = db.execute(select(
+        func.coalesce(func.sum(balances.c.net).filter(balances.c.net > 0), 0),
+        func.count().filter(balances.c.net != 0),
+        -func.coalesce(func.sum(balances.c.net).filter(balances.c.net < 0), 0),
+    )).one()
+    sources = [{"kind": kind, "count": count, "net": int(net)} for kind, count, net in db.execute(
+        select(ledger.kind, func.count(), func.sum(ledger.delta)).where(ledger.created_at >= start)
+        .group_by(ledger.kind).order_by(ledger.kind)
+    )]
+    ranks = Counter()
+    for data in db.scalars(select(ledger.data).where(ledger.kind == "EXTRACTION", ledger.created_at >= start)):
+        ranks.update(data["ranks"])
+    active = select(User.id).where(User.status == "ACTIVE")
+    participants = db.scalar(select(func.count(ledger.user_id.distinct())).where(
+        ledger.created_at >= start, ledger.user_id.in_(active),
+    ))
+    active_users = db.scalar(select(func.count()).select_from(active.subquery()))
+    rejected = db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.action == "souls.rejected", AuditLog.created_at >= start,
+    ))
+    issued = sum(source["net"] for source in sources if source["net"] > 0)
+    spent = -sum(source["net"] for source in sources if source["kind"] == "ENVELOPE")
+    corrections = -sum(source["net"] for source in sources if source["kind"] == "CASE_CORRECTION")
+    return {
+        "days": days, "policy": state_payload(state(db)), "policy_versions": sorted(POLICIES),
+        "circulating": int(circulating), "holders": holders, "debt": int(debt),
+        "issued": issued, "spent": spent, "corrections": corrections, "net_issued": issued - spent - corrections,
+        "participants": participants, "active_users": active_users, "rejected": rejected,
+        "sources": sources, "ranks": dict(ranks), "recycled": sum(ranks.values()),
+        "legacy": legacy_audit(db),
     }
