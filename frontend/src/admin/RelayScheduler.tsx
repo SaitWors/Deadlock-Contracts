@@ -244,21 +244,7 @@ function SchedulerPanel({ observation, stale, language }: SchedulerProps) {
       [copy("Устранённые дубли", "Duplicates skipped"), totals.duplicates],
       [copy("Обнаруженные матчи", "Matches discovered"), totals.discovered_matches],
       [copy("Переданные метаданные", "Metadata posted"), totals.metadata_posted],
-      [copy("Ответы GC с историей", "GC history responses"), totals.gc_history_received],
-      [copy("Строки истории от GC", "GC history rows"), totals.gc_history_rows],
-      [copy("Пустые страницы GC", "Empty GC pages"), totals.gc_history_empty_page],
-      [copy("Неполные строки GC", "Incomplete GC rows"), totals.gc_history_undecodable],
-      [copy("Отсеяно по времени", "Filtered by time"), totals.gc_history_filtered_by_time],
-      [
-        copy("Отсеяно по другим условиям", "Filtered by other conditions"),
-        totals.gc_history_filtered_other,
-      ],
-      [copy("Уже известные матчи", "Already known matches"), totals.gc_history_already_known],
-      [copy("Закрытая история Steam", "Private Steam histories"), totals.gc_history_private],
-      [copy("Тайм-ауты Steam / GC", "Steam / GC timeouts"), totals.gc_timeout],
-      [copy("Ошибки рукопожатия GC", "GC handshake failures"), totals.gc_handshake_error],
-      [copy("Ограничения GC", "GC rate limits"), totals.gc_rate_limited],
-      [copy("Другие ошибки GC", "Other GC failures"), totals.gc_error],
+      ...Object.entries(totals).filter(([key]) => key.startsWith("gc_")),
     ] as const)
   const tableLabel = copy("Скользящие квоты за 24 часа", "Rolling 24-hour quotas")
 
