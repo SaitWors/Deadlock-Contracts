@@ -258,6 +258,8 @@ sudo systemctl daemon-reload
 sudo systemctl enable contract-relay-recovery.service
 ```
 
+При `DynamicUser=yes` и `RuntimeDirectoryPreserve=yes` systemd может создать `/run/contract-relay-collector` как ссылку на `/run/private/contract-relay-collector`. Это штатная конфигурация: preflight принимает только этот вариант с защищёнными каталогами и read-only bind-mount. Не заменяйте ссылку обычным каталогом и не отключайте DynamicUser ради проверки.
+
 Продолжайте только при `preflight_ok`. Для нестандартного имени контейнера передайте `--container` при проверке и установите `Environment=RELAY_INGEST_CONTAINER=...` через systemd drop-in. После очередной плановой перезагрузки проверьте `systemctl status contract-relay-recovery.service`, `journalctl -u contract-relay-recovery.service -b`, статус Ingest и свежесть heartbeat. `start_requested` означает принятие Docker-команды, а не успешную авторизацию Steam или наличие матчей. При отказе сначала разберите код ошибки; не удаляйте журнал квот. Служба не ждёт свежих участников: сам Ingest проверяет срок допуска и блокирует GC при отсутствии свежих данных.
 
 Служба не устанавливается и не включается автоматически. При обновлении установите unit из нового релиза повторно. Перед намеренной остановкой Ingest или откатом на прежний релиз отключите её командой `sudo systemctl disable --now contract-relay-recovery.service`. Отключение oneshot не останавливает Ingest; штатную политику Docker restart необходимо учитывать отдельно. Служба использует привилегированный локальный Docker socket, поэтому её код и unit должны оставаться доступными на запись только администратору. Она не является watchdog и не повторяет попытки при поздней сетевой готовности или повреждённой конфигурации.

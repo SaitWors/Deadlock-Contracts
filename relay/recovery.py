@@ -67,6 +67,26 @@ def verify_journal(env: dict, mounts: list) -> None:
         raise RecoveryError("quota_journal_invalid") from error
 
 
+def systemd_collector_link(path: Path) -> bool:
+    """Allow only systemd's protected DynamicUser runtime directory link."""
+    if path != Path(COLLECTOR):
+        return False
+    private = path.parent / "private"
+    expected = private / path.name
+    try:
+        if path.lstat().st_uid != 0:
+            return False
+        for parent in (path.parent, private):
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                return False
+        if path.readlink() not in (Path("private") / path.name, expected):
+            return False
+        return stat.S_ISDIR(expected.lstat().st_mode) and path.resolve(strict=True) == expected
+    except (OSError, RuntimeError):
+        return False
+
+
 def verify_mount(mounts: list, target: str, writable: bool) -> None:
     matches = [mount for mount in mounts if mount.get("Destination") == target]
     if len(matches) != 1:
@@ -76,7 +96,8 @@ def verify_mount(mounts: list, target: str, writable: bool) -> None:
         raise RecoveryError("required_mount_shadowed")
     path = Path(target)
     if (mount.get("Source") != target or mount.get("Type") != "bind"
-            or mount.get("RW") is not writable or path.is_symlink() or not path.is_dir()):
+            or mount.get("RW") is not writable or not path.is_dir()
+            or (path.is_symlink() and (writable or not systemd_collector_link(path)))):
         raise RecoveryError("required_mount_invalid")
 
 
