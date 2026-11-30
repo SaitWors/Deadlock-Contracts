@@ -18,7 +18,10 @@ from .protocol import (
     DOCKER_ERRORS, FRIEND_STATES, PROTOCOL, RelayClient, RequestFailed, atomic_json,
     identifier, ingest_snapshot, read_json, utc,
 )
-from .steam_friends import STEAM_ID64_BASE, SteamFriends, SteamRelationships, SteamSession, steam_id64
+from .steam_friends import (
+    STEAM_ID64_BASE, SteamCommunityFailure, SteamCredentialFailure, SteamFriends, SteamRelationships,
+    SteamSession, steam_id64,
+)
 
 AGENT_VERSION = "1.3.0"
 INTERVAL = 60
@@ -278,6 +281,9 @@ class Manager:
         failure = None
         if self.steam_session is not None and self.collector is not None:
             failure = self.sync_enrollment(now, events, self.steam_session, self.collector)
+            # Steam backoff is tracked separately. Timeweb can still receive heartbeat.
+            if isinstance(failure, (SteamCredentialFailure, SteamCommunityFailure)):
+                failure = None
         elif not self.heartbeat_only:
             failure = self.sync_friendships(now, events)
         report = {"observed_at": now.isoformat(), "ingest": ingest, "events": events}
@@ -294,9 +300,14 @@ class Manager:
             return None
         self.state["enrollment_next_at"] = now.timestamp() + INTERVAL
         atomic_json(self.state_path, self.state)
+        session = {"observed_at": now.isoformat(), "relationship_check": "unchecked"}
         try:
+            session.update(steam.credential_status(now))
+            if session["credential"] not in ("valid", "expiring"):
+                raise SteamCredentialFailure(session["credential"], session.get("expires_at"))
             eligible = eligible_participants(self.client, None, automatic=True)
             relationships = steam.relationships()
+            session["relationship_check"] = "confirmed"
             observed_at = datetime.now(timezone.utc)
             attempted = set()
             if not relationships.limit_hit:
@@ -322,14 +333,25 @@ class Manager:
                 observed_at = datetime.now(timezone.utc)
             if (relationships.limit_hit and relationships.incoming) or attempted & relationships.incoming:
                 events.append("steam_enrollment_failed")
-            accounts = self.publish_enrollment(collector, steam.account, eligible, relationships, observed_at)
+            accounts = self.publish_enrollment(
+                collector, steam.account, eligible, relationships, observed_at, session["expires_at"],
+            )
         except RequestFailed as error:
             collector.unlink(missing_ok=True)
             if self.scheduler_queue is not None:
                 self.scheduler_queue.unlink(missing_ok=True)
             events.append("steam_enrollment_failed")
             self.state["enrollment_next_at"] = now.timestamp() + max(INTERVAL, error.retry_after)
+            if isinstance(error, SteamCredentialFailure):
+                session.update(error.metadata())
+                if error.expires_at is None:
+                    session.pop("expires_at", None)
+                session["relationship_check"] = "unchecked"
+            elif isinstance(error, SteamCommunityFailure):
+                session["relationship_check"] = error.relationship_check
             return error
+        finally:
+            atomic_json(self.state_path.with_name("steam-session.json"), session)
         if self.scheduler_queue is not None:
             return self.sync_scheduler_queue(self.scheduler_queue, accounts, observed_at, events)
         return None
@@ -357,7 +379,7 @@ class Manager:
 
     def publish_enrollment(
         self, collector: Path, relay_account: str, eligible: dict[str, str | None],
-        relationships: SteamRelationships, observed_at: datetime,
+        relationships: SteamRelationships, observed_at: datetime, expires_at: int,
     ) -> set[int]:
         entries = [
             {"connection_id": connection_id, "observed_at": observed_at.isoformat(), "source": "steam_session",
@@ -377,7 +399,8 @@ class Manager:
             accounts.update(int(steam_id64(eligible[key])) - STEAM_ID64_BASE for key in approved)
         atomic_json(collector, {
             "schema_version": 1, "steam_id64": relay_account,
-            "valid_until": int(observed_at.timestamp()) + COLLECTOR_TTL, "accounts": sorted(accounts),
+            "valid_until": min(int(observed_at.timestamp()) + COLLECTOR_TTL, expires_at),
+            "accounts": sorted(accounts),
         }, mode=0o640)
         return accounts
 
@@ -474,6 +497,8 @@ def main() -> int:
             args.friend_observations, heartbeat_only=args.heartbeat_only, steam=steam,
             steam_session=steam_session, collector=args.collector_allowlist, scheduler_queue=args.scheduler_queue,
         )
+        if steam_session is None:
+            (args.state_directory / "steam-session.json").unlink(missing_ok=True)
         while True:
             delay = manager.tick(datetime.now(timezone.utc))
             if args.once:

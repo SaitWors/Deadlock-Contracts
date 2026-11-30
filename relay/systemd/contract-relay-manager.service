@@ -11,6 +11,7 @@ WorkingDirectory=/opt/contract-relay-manager/current
 EnvironmentFile=/etc/contract-relay-manager/config
 LoadCredential=relay-token:/etc/contract-relay-manager/token
 LoadCredential=friend-observations:/etc/contract-relay-manager/friend-observations.json
+SetCredential=steam-login-secure:
 ExecStart=/usr/bin/python3 -E -s -B -m relay.manager --api-base-url ${RELAY_API_ORIGIN} --token-file %d/relay-token --state-directory /var/lib/contract-relay-manager --host-snapshot /run/contract-relay-observation/status.json --friend-observations %d/friend-observations $RELAY_MANAGER_FLAGS
 Restart=on-failure
 RestartSec=15s

@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
@@ -490,6 +491,7 @@ def test_manager_accepts_only_eligible_incoming_and_recovers_a_lost_steam_reply(
     assert first.sync_enrollment(now, [], steam, collector) is not None
     assert accepted == [steam_id]
     assert not collector.exists()
+    assert protocol.read_json(tmp_path / "steam-session.json")["relationship_check"] == "unavailable"
     assert user.get(PROFILE).json()["connection"]["status"] == "pending"
 
     second = new_manager()
@@ -499,7 +501,11 @@ def test_manager_accepts_only_eligible_incoming_and_recovers_a_lost_steam_reply(
     assert protocol.read_json(collector)["accounts"] == [23456]
     assert protocol.read_json(collector)["steam_id64"] == bot
     assert str(steam_id) not in state.read_text()
-    assert collector.stat().st_mode & 0o777 == 0o640
+    status = protocol.read_json(tmp_path / "steam-session.json")
+    assert status["relationship_check"] == "confirmed"
+    assert status["expires_at"] == claims["exp"]
+    if os.name == "posix":
+        assert collector.stat().st_mode & 0o777 == 0o640
 
     assert user.delete(PROFILE).status_code == 200
     assert second.sync_enrollment(now + timedelta(minutes=2), [], steam, collector) is None
