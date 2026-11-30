@@ -37,6 +37,13 @@ class RelayTest(unittest.TestCase):
     def cycle(self, **kwargs):
         return manager.Manager(self.client, self.state, self.snapshot, self.manual, **kwargs)
 
+    def steam_session(self, expiry: datetime):
+        steam = Mock(account="76561198000000333")
+        steam.credential_status.return_value = {
+            "credential": "expiring", "expires_at": int(expiry.timestamp()),
+        }
+        return steam
+
     def test_publisher_exports_typed_docker_data(self):
         status = {
             "checked_at": NOW.isoformat(), "container_status": "running", "gc_logs": "recent",
@@ -222,16 +229,65 @@ class RelayTest(unittest.TestCase):
         collector = self.root / "collector.json"
         collector.write_text("previous roster")
         self.client.request.return_value = {"participants": [], "next_cursor": None}
-        steam = Mock()
-        steam.relationships.side_effect = protocol.RequestFailed(429, 180)
+        steam = self.steam_session(NOW + timedelta(hours=1))
+        steam.relationships.side_effect = steam_friends.SteamCommunityFailure(429, 180)
 
-        self.assertEqual(self.cycle(steam_session=steam, collector=collector).tick(NOW), 180)
+        self.assertEqual(self.cycle(steam_session=steam, collector=collector).tick(NOW), 60)
         self.assertFalse(collector.exists())
-        self.assertEqual(protocol.read_json(self.state)["pending"]["events"], ["steam_enrollment_failed"])
+        self.assertEqual(self.client.request.call_args.args[1]["events"], ["steam_enrollment_failed"])
+        self.assertEqual(protocol.read_json(self.root / "steam-session.json")["relationship_check"], "unavailable")
         restarted = self.cycle(steam_session=steam, collector=collector)
-        self.assertEqual(restarted.tick(NOW + timedelta(seconds=179)), 1)
+        self.assertEqual(restarted.tick(NOW + timedelta(seconds=179)), 60)
         steam.relationships.assert_called_once()
         steam.accept_incoming.assert_not_called()
+
+    def test_expired_community_credential_removes_outputs_and_recovers_on_restart(self):
+        self.status()
+        collector = self.root / "participants.json"
+        queue = self.root / "queue.json"
+        collector.write_text("previous roster")
+        queue.write_text("previous tasks")
+        expires_at = int(NOW.timestamp())
+        steam = self.steam_session(NOW)
+        steam.credential_status.return_value = {"credential": "expired", "expires_at": expires_at}
+
+        self.cycle(steam_session=steam, collector=collector, scheduler_queue=queue).tick(NOW)
+
+        self.assertFalse(collector.exists())
+        self.assertFalse(queue.exists())
+        steam.relationships.assert_not_called()
+        steam.accept_incoming.assert_not_called()
+        self.assertEqual([call.args[0] for call in self.client.request.call_args_list], ["/heartbeat"])
+        self.assertEqual(protocol.read_json(self.root / "steam-session.json"), {
+            "credential": "expired", "expires_at": expires_at, "observed_at": NOW.isoformat(),
+            "relationship_check": "unchecked",
+        })
+        self.assertNotIn("steam_session", self.client.request.call_args.args[1]["ingest"])
+
+        steam = self.steam_session(datetime.now(timezone.utc) + timedelta(hours=1))
+        steam.relationships.return_value = steam_friends.SteamRelationships(frozenset(), frozenset())
+        self.client.request.return_value = {"participants": [], "next_cursor": None}
+        self.cycle(steam_session=steam, collector=collector).tick(NOW + timedelta(minutes=1))
+        self.assertTrue(collector.exists())
+        self.assertEqual(protocol.read_json(self.root / "steam-session.json")["relationship_check"], "confirmed")
+
+    def test_timeweb_denial_does_not_mark_community_credential_rejected(self):
+        self.status()
+        collector = self.root / "participants.json"
+        steam = self.steam_session(NOW + timedelta(hours=1))
+        self.client.request.side_effect = [
+            protocol.RequestFailed(401), {},
+            {"participants": [], "next_cursor": None}, {},
+        ]
+        cycle = self.cycle(steam_session=steam, collector=collector)
+        cycle.tick(NOW)
+        self.assertEqual(protocol.read_json(self.root / "steam-session.json")["relationship_check"], "unchecked")
+        steam.relationships.assert_not_called()
+
+        steam.relationships.side_effect = steam_friends.SteamCommunityFailure(403)
+        cycle.tick(NOW + timedelta(minutes=2))
+        self.assertEqual(protocol.read_json(self.root / "steam-session.json")["relationship_check"], "rejected")
+        self.assertFalse(collector.exists())
 
     def test_task_queue_requires_fresh_confirmed_participants_and_strips_unexpected_fields(self):
         now = datetime.now(timezone.utc)
@@ -257,10 +313,11 @@ class RelayTest(unittest.TestCase):
             return {"applied": 1}
 
         self.client.request.side_effect = reply
-        steam = Mock(account="76561198000000333")
+        steam = self.steam_session(now + timedelta(seconds=100))
         steam.relationships.return_value = steam_friends.SteamRelationships(frozenset({first}), frozenset())
         cycle = self.cycle(steam_session=steam, collector=collector, scheduler_queue=queue)
         cycle.tick(now)
+        self.assertEqual(protocol.read_json(collector)["valid_until"], int((now + timedelta(seconds=100)).timestamp()))
         self.assertEqual(protocol.read_json(queue), dict(tasks, tasks=[task, dict(task, game_mode="STREET_BRAWL")]))
         self.assertNotIn(first, self.state.read_text())
         self.assertLess([call.args[0] for call in self.client.request.call_args_list].index("/friendship-status"),

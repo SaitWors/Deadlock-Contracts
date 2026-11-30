@@ -8,6 +8,7 @@ import secrets
 import ssl
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
@@ -26,6 +27,8 @@ MAX_RESPONSE = 1024 * 1024
 REQUEST_RECIPIENT = 2
 FRIEND = 3
 JWT = re.compile(r"[\w-]+\.[\w-]+\.[\w-]+", re.ASCII)
+MAX_COOKIE_BYTES = 8192
+EXPIRY_WARNING_SECONDS = 24 * 60 * 60
 
 
 def steam_id64(value: object) -> str:
@@ -92,6 +95,59 @@ class SteamRelationships:
     limit_hit: bool = False
 
 
+class SteamCredentialFailure(RequestFailed):
+    def __init__(self, credential: str, expires_at: int | None = None):
+        super().__init__(401)
+        self.credential = credential
+        self.expires_at = expires_at
+
+    def metadata(self) -> dict:
+        result = {"credential": self.credential}
+        if self.expires_at is not None:
+            result["expires_at"] = self.expires_at
+        return result
+
+
+class SteamCommunityFailure(RequestFailed):
+    @property
+    def relationship_check(self) -> str:
+        return "rejected" if self.status in (401, 403) else "unavailable"
+
+
+def parse_community_credential(candidate: str, expected_account: str, now: float) -> tuple[str, int]:
+    """Inspect unverified JWT claims. Only a Steam response can confirm access."""
+    try:
+        if len(candidate) > MAX_COOKIE_BYTES or not candidate.isascii():
+            raise ValueError("invalid Steam session credential")
+        account, separator, token = unquote(candidate.strip()).partition("||")
+        if not separator and not account:
+            raise SteamCredentialFailure("missing")
+        if account != expected_account or not separator or not JWT.fullmatch(token):
+            raise ValueError("invalid Steam session credential")
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        audiences = claims["aud"]
+        if claims["sub"] != account or not isinstance(audiences, list) or not (
+            "web" in audiences or "web:community" in audiences
+        ):
+            raise ValueError("expected web access for the Relay account")
+        expiry = claims["exp"]
+        if type(expiry) is not int or not 0 < expiry <= 253402300799:
+            raise ValueError("invalid Steam session expiry")
+        if expiry <= now:
+            raise SteamCredentialFailure("expired", expiry)
+        return token, expiry
+    except (KeyError, TypeError, ValueError, RecursionError):
+        raise SteamCredentialFailure("invalid") from None
+
+
+def credential_metadata(expires_at: int, now: float) -> dict:
+    return {
+        "credential": "expiring" if expires_at - now <= EXPIRY_WARNING_SECONDS else "valid",
+        "expires_at": expires_at,
+    }
+
+
 class SteamSession:
     """Use a Steam Community web session without opening a second client or GC login."""
 
@@ -101,24 +157,30 @@ class SteamSession:
         self.session_id = secrets.token_hex(12)
         self.opener = _opener()
 
-    def _community_credential(self) -> tuple[str, bool]:
+    def _community_credential(self, now: float | None = None) -> tuple[str, int]:
         try:
-            cookie = unquote(read_limited(self.cookie_file, 8192).decode("ascii").strip())
-            account, separator, token = cookie.partition("||")
-            if account != self.account or not separator or not JWT.fullmatch(token):
-                raise ValueError("invalid Steam session credential")
-            payload = token.split(".")[1]
-            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-            audiences = claims["aud"]
-            if claims["sub"] != account or not isinstance(audiences, list) or (
-                "web" not in audiences and "web:community" not in audiences
-            ):
-                raise ValueError("expected web access for the Relay account")
-            if type(claims["exp"]) is not int or claims["exp"] <= time.time():
-                raise RequestFailed(401)
-            return token, "web" in audiences
-        except (KeyError, OSError, TypeError, ValueError, AttributeError, RecursionError):
-            raise RequestFailed(401) from None
+            candidate = read_limited(self.cookie_file, MAX_COOKIE_BYTES).decode("ascii")
+        except FileNotFoundError:
+            raise SteamCredentialFailure("missing") from None
+        except OSError:
+            raise SteamCredentialFailure("unavailable") from None
+        except ValueError:
+            raise SteamCredentialFailure("invalid") from None
+        return parse_community_credential(candidate, self.account, time.time() if now is None else now)
+
+    def credential_status(self, now: datetime) -> dict:
+        timestamp = now.timestamp()
+        try:
+            _, expires_at = self._community_credential(timestamp)
+        except SteamCredentialFailure as error:
+            return error.metadata()
+        return credential_metadata(expires_at, timestamp)
+
+    def _community_json(self, request: Request) -> dict:
+        try:
+            return _json(self.opener, request)
+        except RequestFailed as error:
+            raise SteamCommunityFailure(error.status, error.retry_after) from None
 
     def _cookie(self, token: str) -> str:
         secure = quote(f"{self.account}||{token}", safe="")
@@ -136,7 +198,7 @@ class SteamSession:
             "Accept": "application/json", "Cache-Control": "no-cache", "Cookie": self._cookie(token),
         })
         try:
-            reply = _json(self.opener, request)
+            reply = self._community_json(request)
         except RequestFailed:
             LOGGER.warning("Relay Steam: community relationship request failed")
             raise
@@ -144,7 +206,7 @@ class SteamSession:
             success = reply.get("success")
             if type(success) not in (int, str) or success not in (1, "1"):
                 LOGGER.warning("Relay Steam: community relationship request was not successful")
-                raise RequestFailed()
+                raise SteamCommunityFailure()
             document = reply["friendslist"]
             if document.get("bincremental", False) is not False:
                 raise ValueError("expected a complete Steam relationship snapshot")
@@ -175,7 +237,7 @@ class SteamSession:
             return SteamRelationships(frozenset(friends), frozenset(incoming), limit_hit)
         except (AttributeError, KeyError, TypeError, ValueError):
             LOGGER.warning("Relay Steam: invalid community relationship snapshot")
-            raise RequestFailed() from None
+            raise SteamCommunityFailure() from None
 
     def accept_incoming(self, account: str) -> None:
         account = steam_id64(account)
@@ -193,4 +255,4 @@ class SteamSession:
             "Content-Type": "application/x-www-form-urlencoded", "X-Requested-With": "XMLHttpRequest",
         })
         # The action only handles inbound requests. Its response never proves that friendship exists.
-        _json(self.opener, request)
+        self._community_json(request)

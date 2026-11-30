@@ -41,11 +41,11 @@ jobs:
 
       - name: Compile Python
         run: |
-          python -m compileall -q app alembic tests scripts
+          python -m compileall -q app alembic tests scripts relay
 
       - name: Check critical Python lint rules
         run: |
-          python -m ruff check app alembic tests scripts --select E9,F63,F7,F82
+          python -m ruff check app alembic tests scripts relay --select E9,F63,F7,F82
 
       - name: Validate release contents
         run: |
@@ -56,6 +56,9 @@ jobs:
           PYTHONPATH: .
         run: |
           python -m pytest -q -p no:cacheprovider
+
+      - name: Test Relay manager and session
+        run: python -m unittest discover -s relay -p 'test_*.py'
 
   frontend:
     name: Frontend / format + types + build

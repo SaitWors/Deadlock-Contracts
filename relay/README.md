@@ -111,7 +111,7 @@ sudo journalctl -u contract-relay-manager.service -u contract-relay-publisher.se
 
    [Исходный код Ingest и лицензия MIT](https://github.com/deadlock-api/deadlock-api-ingest/tree/d8d51587253c25e09368010d959e7618e0f7a345)
 
-2. На MCG создайте системную группу `contract-relay-collector`. В файл `/etc/contract-relay-manager/steam-login-secure` с правами `0600` и владельцем `root` поместите значение `steamLoginSecure` из веб-сессии выделенного аккаунта на `steamcommunity.com`. Менеджер использует веб-сессию непосредственно на Steam Community, без обмена на токен через `/chat/clientjstoken`. Этот интерфейс не является публично документированным Steam Web API; его доступность и полноту ответа необходимо подтвердить на выделенном аккаунте. При ошибке менеджер не считает список пустым и не публикует допуск к сбору. При истечении браузерной сессии обновите файл и перезапустите менеджер. Дополнение systemd для `contract-relay-manager.service`:
+2. На MCG создайте системную группу `contract-relay-collector` и [установите браузерную cookie](#срок-веб-сессии-steam-и-ручное-восстановление). Менеджер отправляет её только в Steam Community. Steam Community использует недокументированный интерфейс списка отношений, поэтому доступность и полноту ответа нужно проверить на выделенном аккаунте. При ошибке Steam менеджер удаляет допуск и очередь сбора. Ни одна опубликованная запись допуска не переживает срок cookie. Подключите файл к `contract-relay-manager.service` через дополнение systemd.
 
    ```ini
    [Service]
@@ -290,4 +290,27 @@ sudo mv -Tf /etc/contract-relay-manager/token.next /etc/contract-relay-manager/t
 sudo systemctl restart contract-relay-manager.service
 ```
 
-Проверки без подключения к Steam или сайту можно запустить из корня репозитория командой `python3 -m unittest relay.test_manager`.
+## Срок веб-сессии Steam и ручное восстановление
+
+Менеджер сохраняет результат последней попытки в `/var/lib/contract-relay-manager/steam-session.json`. `observed_at` указывает время проверки, а `expires_at` содержит срок из cookie в секундах Unix. Состояние `expiring` появляется за 24 часа. `missing`, `invalid`, `unavailable` и `expired` описывают локальный файл. Поле `relationship_check` отдельно показывает результат запроса к Steam Community. `confirmed` означает, что получен полный список. Steam HTTP 401 и 403 отмечаются как `rejected`. При сетевой ошибке, ограничении частоты или неполном ответе результат будет `unavailable`. При проверке файла учитываются заявленные в cookie аккаунт, тип доступа и срок. Доступ подтверждает сам Steam Community.
+
+Установленный `steamLoginSecure` даёт доступ к Steam Community. Подтверждённого способа автономно продлить сессию из этой cookie нет. Для выпуска новой cookie с помощью сторонней библиотеки нужен отдельный действующий WebBrowser refresh token. Ingest использует сохранённый SteamClient refresh token в собственном томе. Ручное обновление браузерной cookie не требует входа в клиент Steam, перезапуска Ingest или изменения тома. [Авторизация Ingest](https://github.com/deadlock-api/deadlock-api-ingest/blob/d8d51587253c25e09368010d959e7618e0f7a345/src/gc/auth.rs) · [WebBrowser refresh token](https://github.com/DoctorMcKay/node-steam-session#getwebcookies)
+
+1. Войдите на `steamcommunity.com` в браузере под выделенным аккаунтом Relay. Подтвердите вход через Steam Guard, если Steam его запросит. Возьмите только значение cookie `steamLoginSecure`. [Steam Guard](https://help.steampowered.com/en/faqs/view/7EFD-3CAE-64D3-1C31)
+2. Из каталога проверенного релиза укажите SteamID64 того же аккаунта и вставьте cookie в скрытый запрос. Команда проверяет её без доступа к сети и атомарно заменяет файл с правами `0600`. При ошибке проверки действующий файл сохраняется. Команда печатает только результат локальной проверки и срок.
+
+   ```bash
+   cd /opt/contract-relay-manager/current
+   sudo /usr/bin/python3 -E -s -B -m relay.session install --steam-id64 '<SteamID64 Relay>'
+   ```
+
+3. После успешной установки перезапустите только менеджер. systemd загружает новую копию файла при запуске. Прочитайте статус после следующей попытки и проверьте `relationship_check: confirmed`. Если Steam запросил паузу между попытками, дождитесь указанного времени. [systemd LoadCredential](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=)
+
+   ```bash
+   sudo systemctl restart contract-relay-manager.service
+   sudo cat /var/lib/contract-relay-manager/steam-session.json
+   ```
+
+Для проверки уже сохранённого credential офлайн используйте `relay.session check --steam-id64 '<SteamID64 Relay>'` с тем же вызовом Python. Пока браузерный доступ восстанавливается, оператор может [вручную сверять дружбу](#ручная-проверка-дружбы). Для этого запустите менеджер без флагов автоматического подключения и путей коллектора и очереди. Ручная проверка обновляет запись о дружбе на сайте. Планировщик продолжит сбор после восстановления автоматического режима и появления свежего подтверждённого допуска.
+
+Проверки без подключения к Steam или сайту можно запустить из корня репозитория командой `python3 -m unittest discover -s relay -p 'test_*.py'`.
