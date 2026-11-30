@@ -1,0 +1,27 @@
+[Unit]
+Description=Recover the existing Contract Relay Ingest container once per boot
+After=docker.service contract-relay-manager.service
+Requisite=docker.service contract-relay-manager.service
+ConditionPathExists=/opt/contract-relay-manager/current/relay/recovery.py
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/contract-relay-manager/current
+Environment=RELAY_INGEST_CONTAINER=contract-relay-ingest
+UnsetEnvironment=DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+RuntimeDirectory=contract-relay-recovery
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/env DOCKER_CONFIG=/run/contract-relay-recovery /usr/bin/python3 -E -s -B -m relay.recovery --container ${RELAY_INGEST_CONTAINER}
+TimeoutStartSec=60s
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=read-only
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+InaccessiblePaths=-/etc/contract-relay-manager/token -/etc/contract-relay-manager/friend-observations.json -/etc/contract-relay-manager/steam-login-secure
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
