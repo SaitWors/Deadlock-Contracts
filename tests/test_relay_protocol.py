@@ -171,6 +171,11 @@ def test_scheduler_heartbeat_accepts_bounded_telemetry_and_tracks_independent_fr
     assert send(dict(scheduler, decisions=[dict(scheduler["decisions"][0], raw="secret")])).status_code == 422
     assert send(dict(scheduler, decisions=scheduler["decisions"] * 31)).status_code == 422
     assert send(dict(scheduler, observed_at=int((now + timedelta(minutes=3)).timestamp()))).status_code == 422
+    assert send(dict(scheduler, totals={"gc_timeout": -1})).status_code == 422
+    assert send(dict(scheduler, totals={"gc_timeout": True})).status_code == 422
+    assert send(dict(scheduler, totals={"gc_error": 2**31})).status_code == 422
+    scheduler["status"] = "auth_unavailable"
+    scheduler["totals"] = {"gc_history_received": 2, "gc_history_rows": 8, "gc_timeout": 0}
     assert send(scheduler).json()["applied"] == 1
     node = next(node for node in admin.get(ADMIN).json()["nodes"] if node["id"] == "mcg")
     assert node["ingest_status"] == "fresh"

@@ -32,7 +32,7 @@ INGEST_TIMES = {
 }
 FRIEND_STATES = {"connected", "disconnected", "unknown", "error"}
 SCHEDULER_MODES = ("legacy", "shadow", "active")
-SCHEDULER_STATES = ("ready", "stale_input", "blocked", "no_tasks", "api_unavailable", "session_unavailable")
+SCHEDULER_STATES = ("ready", "stale_input", "blocked", "no_tasks", "api_unavailable", "session_unavailable", "auth_unavailable")
 SCHEDULER_OPERATIONS = ("history", "metadata")
 SCHEDULER_REASONS = (
     "selected", "paced", "cooldown", "quota", "reserve", "stale_input", "no_friendship", "api_hit",
@@ -41,6 +41,9 @@ SCHEDULER_REASONS = (
 SCHEDULER_TOTALS = (
     "history_streamer", "history_regular", "metadata_streamer", "metadata_regular", "history_useful", "history_empty",
     "api_hits", "duplicates", "discovered_matches", "metadata_posted",
+    "gc_history_received", "gc_history_rows", "gc_history_empty_page", "gc_history_undecodable",
+    "gc_history_filtered_by_time", "gc_history_filtered_other", "gc_history_already_known",
+    "gc_history_private", "gc_timeout", "gc_handshake_error", "gc_rate_limited", "gc_error",
 )
 SCHEDULER_QUOTA = ("used", "limit", "remaining", "reserve")
 SCHEDULER_QUOTA_TIMES = ("next_release_at", "next_request_at", "rate_limited_until")

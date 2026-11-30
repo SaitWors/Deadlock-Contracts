@@ -98,6 +98,18 @@ class SchedulerTotals(Strict):
     metadata_regular: Count | None = None
     history_useful: Count | None = None
     history_empty: Count | None = None
+    gc_history_received: Count | None = None
+    gc_history_rows: Count | None = None
+    gc_history_empty_page: Count | None = None
+    gc_history_undecodable: Count | None = None
+    gc_history_filtered_by_time: Count | None = None
+    gc_history_filtered_other: Count | None = None
+    gc_history_already_known: Count | None = None
+    gc_history_private: Count | None = None
+    gc_timeout: Count | None = None
+    gc_handshake_error: Count | None = None
+    gc_rate_limited: Count | None = None
+    gc_error: Count | None = None
     api_hits: Count | None = None
     duplicates: Count | None = None
     discovered_matches: Count | None = None
@@ -111,7 +123,9 @@ class SchedulerSimulation(Strict):
 
 class SchedulerObservation(Strict):
     mode: Literal["legacy", "shadow", "active"]
-    status: Literal["ready", "stale_input", "blocked", "no_tasks", "api_unavailable", "session_unavailable"]
+    status: Literal[
+        "ready", "stale_input", "blocked", "no_tasks", "api_unavailable", "session_unavailable", "auth_unavailable",
+    ]
     observed_at: SchedulerEpoch
     history: SchedulerQuota | None = None
     metadata: SchedulerQuota | None = None
