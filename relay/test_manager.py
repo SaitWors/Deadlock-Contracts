@@ -356,6 +356,17 @@ class RelayTest(unittest.TestCase):
         self.assertNotIn("decisions", protocol.scheduler_snapshot(dict(status, decisions=status["decisions"] * 31)))
         self.assertNotIn("decisions", protocol.scheduler_snapshot(dict(status, decisions=[dict(status["decisions"][0], reason="secret")])))
 
+    def test_gc_diagnostics_only_export_bounded_counters(self):
+        status = {
+            "mode": "active", "status": "auth_unavailable", "observed_at": int(NOW.timestamp()),
+            "totals": {"gc_history_received": 2, "gc_history_rows": 8, "gc_timeout": 0,
+                       "gc_history_undecodable": -1, "gc_error": True,
+                       "gc_history_private": 2**31, "raw": "private"},
+        }
+        clean = protocol.scheduler_snapshot(status)
+        self.assertEqual(clean["status"], "auth_unavailable")
+        self.assertEqual(clean["totals"], {"gc_history_received": 2, "gc_history_rows": 8, "gc_timeout": 0})
+
     def test_publisher_attaches_only_fresh_scheduler_reports_to_manager_heartbeat(self):
         now = datetime.now(timezone.utc)
         file = self.root / "scheduler.json"

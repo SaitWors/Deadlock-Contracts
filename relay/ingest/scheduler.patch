@@ -345,7 +345,7 @@ index 73bed3c..46e0648 100644
  
          let resp = CMsgClientToGcGetMatchMetaDataResponse::decode(raw.data.as_ref())
              .map_err(|e| GcError::GcUnavailable(format!("bad salts response: {e}")))?;
-@@ -388,6 +449,26 @@ impl GcSession {
+@@ -388,6 +449,28 @@ impl GcSession {
              .ok_or_else(|| GcError::GcUnavailable("response has no salts".into()))
      }
  
@@ -353,9 +353,10 @@ index 73bed3c..46e0648 100644
 +        &self,
 +        account_id: u32,
 +        before_send: impl FnOnce() -> Result<(), GcError>,
-+    ) -> Result<Vec<HistoryRow>, GcError> {
++    ) -> Result<(usize, Vec<HistoryRow>), GcError> {
 +        let page = self.history_page(account_id, None, before_send).await?;
-+        Ok(page
++        let raw_count = page.matches.len();
++        let rows = page
 +            .matches
 +            .into_iter()
 +            .filter_map(|row| {
@@ -366,13 +367,14 @@ index 73bed3c..46e0648 100644
 +                    mode: Some(GameMode::from_provider(row.match_mode, row.game_mode)?),
 +                })
 +            })
-+            .collect())
++            .collect();
++        Ok((raw_count, rows))
 +    }
 +
      /// Every match id in `account_id`'s history, following `continue_cursor` pages, and
      /// whether the history is complete: if Steam rate-limits mid-way, the pages fetched so
      /// far are returned with `false`.
-@@ -398,7 +479,7 @@ impl GcSession {
+@@ -398,7 +481,7 @@ impl GcSession {
          let mut match_ids = Vec::new();
          let mut cursor: Option<u64> = None;
          loop {
@@ -515,7 +517,7 @@ index 1f179a4..8241d20 100644
 +            }
 +            Err(error) => {
 +                warn!("gc: scheduler Steam session unavailable: {error}");
-+                observation.status = "session_unavailable";
++                observation.status = "auth_unavailable";
 +            }
 +        }
 +    }
@@ -806,7 +808,7 @@ new file mode 100644
 index 0000000..d4e71ce
 --- /dev/null
 +++ b/src/gc/scheduler.rs
-@@ -0,0 +1,977 @@
+@@ -0,0 +1,1005 @@
 +//! Contract Relay policy. Steam is only reached by the execution gate in the parent module.
 +
 +use std::collections::{HashMap, HashSet};
@@ -970,11 +972,15 @@ index 0000000..d4e71ce
 +            .unwrap_or_default()
 +    }
 +
-+    pub(super) fn is_relevant(&self, row: &HistoryRow, now: i64) -> bool {
-+        row.match_id > self.baseline_match_id.unwrap_or(0)
-+            && i64::from(row.start_time) > self.locked_at.timestamp()
++    pub(super) fn history_in_time(&self, row: &HistoryRow, now: i64) -> bool {
++        i64::from(row.start_time) > self.locked_at.timestamp()
 +            && row.match_duration_s > 0
 +            && i64::from(row.start_time) + i64::from(row.match_duration_s) <= now
++    }
++
++    pub(super) fn is_relevant(&self, row: &HistoryRow, now: i64) -> bool {
++        row.match_id > self.baseline_match_id.unwrap_or(0)
++            && self.history_in_time(row, now)
 +            && row.mode.is_none_or(|mode| mode == self.game_mode)
 +    }
 +
@@ -1112,6 +1118,30 @@ index 0000000..d4e71ce
 +    metadata_regular: u64,
 +    pub(super) history_useful: u64,
 +    pub(super) history_empty: u64,
++    #[serde(default)]
++    pub(super) gc_history_received: u64,
++    #[serde(default)]
++    pub(super) gc_history_rows: u64,
++    #[serde(default)]
++    pub(super) gc_history_empty_page: u64,
++    #[serde(default)]
++    pub(super) gc_history_undecodable: u64,
++    #[serde(default)]
++    pub(super) gc_history_filtered_by_time: u64,
++    #[serde(default)]
++    pub(super) gc_history_filtered_other: u64,
++    #[serde(default)]
++    pub(super) gc_history_already_known: u64,
++    #[serde(default)]
++    pub(super) gc_history_private: u64,
++    #[serde(default)]
++    pub(super) gc_timeout: u64,
++    #[serde(default)]
++    pub(super) gc_handshake_error: u64,
++    #[serde(default)]
++    pub(super) gc_rate_limited: u64,
++    #[serde(default)]
++    pub(super) gc_error: u64,
 +    pub(super) api_hits: u64,
 +    pub(super) duplicates: u64,
 +    pub(super) discovered_matches: u64,
@@ -1789,7 +1819,7 @@ new file mode 100644
 index 0000000..f51eeb2
 --- /dev/null
 +++ b/src/gc/smart.rs
-@@ -0,0 +1,701 @@
+@@ -0,0 +1,859 @@
 +//! Execute Contract Relay work through the one upstream GC session and journal.
 +
 +use std::collections::{HashMap, HashSet};
@@ -2036,15 +2066,70 @@ index 0000000..f51eeb2
 +    None
 +}
 +
-+fn record_history(rows: Vec<HistoryRow>, player: u32, tasks: &[Task], state: &mut State, now: i64) {
++fn record_gc_error(error: &GcError, totals: &mut scheduler::Totals) {
++    match error {
++        GcError::HistoryPrivate => totals.gc_history_private += 1,
++        GcError::GcRateLimited => totals.gc_rate_limited += 1,
++        GcError::GcHandshakeFailed(message) => {
++            totals.gc_handshake_error += 1;
++            if message.starts_with("GC handshake: timed out after ") {
++                totals.gc_timeout += 1;
++            }
++        }
++        GcError::GcUnavailable(message) => {
++            if [
++                "match history: timed out after ",
++                "salts: timed out after ",
++                "CM login: timed out after ",
++                "server discovery: timed out after ",
++            ]
++            .into_iter()
++            .any(|prefix| message.starts_with(prefix))
++            {
++                totals.gc_timeout += 1;
++            } else {
++                totals.gc_error += 1;
++            }
++        }
++        _ => {}
++    }
++}
++
++fn record_history(
++    raw_count: usize,
++    rows: Vec<HistoryRow>,
++    player: u32,
++    tasks: &[Task],
++    state: &mut State,
++    now: i64,
++) {
++    state.totals.gc_history_received += 1;
++    state.totals.gc_history_rows += raw_count as u64;
++    state.totals.gc_history_undecodable += raw_count.saturating_sub(rows.len()) as u64;
++    if raw_count == 0 {
++        state.totals.gc_history_empty_page += 1;
++    }
 +    let rows: Vec<_> = rows
 +        .into_iter()
 +        .filter(|row| {
-+            tasks.iter().any(|task| {
-+                task.account() == player
-+                    && task.operation == Operation::History
-+                    && task.is_relevant(row, now)
-+            })
++            let mut has_task = false;
++            let mut in_time = false;
++            for task in tasks
++                .iter()
++                .filter(|task| task.account() == player && task.operation == Operation::History)
++            {
++                has_task = true;
++                in_time |= task.history_in_time(row, now);
++                if task.is_relevant(row, now) {
++                    return true;
++                }
++            }
++            if has_task && !in_time {
++                state.totals.gc_history_filtered_by_time += 1;
++            } else {
++                state.totals.gc_history_filtered_other += 1;
++            }
++            false
 +        })
 +        .collect();
 +    if rows.is_empty() {
@@ -2062,11 +2147,17 @@ index 0000000..f51eeb2
 +            .collect();
 +        let found = state.found.entry(player).or_default();
 +        for row in rows {
-+            if !found
++            if found
 +                .iter()
 +                .any(|existing| existing.match_id == row.match_id)
 +            {
-+                state.totals.discovered_matches += u64::from(seen.insert(row.match_id));
++                state.totals.gc_history_already_known += 1;
++            } else {
++                if seen.insert(row.match_id) {
++                    state.totals.discovered_matches += 1;
++                } else {
++                    state.totals.gc_history_already_known += 1;
++                }
 +                found.push(row);
 +            }
 +        }
@@ -2123,6 +2214,9 @@ index 0000000..f51eeb2
 +    };
 +    if let Some(id) = candidate.match_id {
 +        let result = session.fetch_salts_guarded(id, before_send).await;
++        if let Err(error) = &result {
++            record_gc_error(error, &mut state.totals);
++        }
 +        match result {
 +            Ok(salts) => {
 +                if post(salts, Source::Gc).await {
@@ -2143,8 +2237,11 @@ index 0000000..f51eeb2
 +        let player = candidate.task.account();
 +        let result = session.fetch_history_guarded(player, before_send).await;
 +        let now = now_secs();
++        if let Err(error) = &result {
++            record_gc_error(error, &mut state.totals);
++        }
 +        match result {
-+            Ok(rows) => record_history(rows, player, tasks, state, now),
++            Ok((raw_count, rows)) => record_history(raw_count, rows, player, tasks, state, now),
 +            Err(GcError::HistoryPrivate) => {
 +                state.history_after.insert(player, now + 7 * DAY);
 +            }
@@ -2409,6 +2506,7 @@ index 0000000..f51eeb2
 +        match GcSession::connect(ctx).await {
 +            Ok(session) => Some(session),
 +            Err(error) => {
++                record_gc_error(&error, &mut state.totals);
 +                if !matches!(error, GcError::AccountInUse) {
 +                    warn!("gc: scheduler Steam session unavailable: {error}");
 +                    if let Err(error) = store.set_backoff(bot, Some(now + HOUR)) {
@@ -2490,6 +2588,96 @@ index 0000000..f51eeb2
 +    obs.decisions.truncate(30);
 +    info!("gc: scheduler pass complete");
 +    obs
++}
++
++#[cfg(test)]
++mod diagnostics_tests {
++    use super::*;
++
++    fn task() -> Task {
++        serde_json::from_value(serde_json::json!({
++            "steam_id64": "76561197960265738",
++            "operation": "history",
++            "match_id": null,
++            "waiting_since": "2026-01-01T00:00:00Z",
++            "locked_at": "2026-01-01T00:00:00Z",
++            "baseline_match_id": 20,
++            "streamer": false,
++            "game_mode": "STANDARD",
++            "metadata_required": false,
++            "evidence": "none"
++        }))
++        .unwrap()
++    }
++
++    fn row(id: u64, start_time: u32) -> HistoryRow {
++        HistoryRow {
++            match_id: id,
++            start_time,
++            match_duration_s: 60,
++            mode: Some(scheduler::GameMode::Standard),
++        }
++    }
++
++    #[test]
++    fn separates_empty_incomplete_filtered_and_known_history() {
++        let task = task();
++        let start = u32::try_from(task.locked_at.timestamp()).unwrap();
++        let now = i64::from(start) + 600;
++        let tasks = [task];
++        let mut state = State::default();
++        record_history(0, vec![], 10, &tasks, &mut state, now);
++        record_history(1, vec![], 10, &tasks, &mut state, now);
++        record_history(
++            4,
++            vec![row(30, start), row(19, start + 1), row(31, start + 1)],
++            10,
++            &tasks,
++            &mut state,
++            now,
++        );
++        record_history(1, vec![row(31, start + 1)], 10, &tasks, &mut state, now);
++        assert_eq!(state.totals.gc_history_received, 4);
++        assert_eq!(state.totals.gc_history_rows, 6);
++        assert_eq!(state.totals.gc_history_empty_page, 1);
++        assert_eq!(state.totals.gc_history_undecodable, 2);
++        assert_eq!(state.totals.gc_history_filtered_by_time, 1);
++        assert_eq!(state.totals.gc_history_filtered_other, 1);
++        assert_eq!(state.totals.gc_history_already_known, 1);
++        assert_eq!(state.totals.discovered_matches, 1);
++        assert_eq!(state.totals.history_empty, 2);
++        assert_eq!(state.totals.history_useful, 2);
++    }
++
++    #[test]
++    fn diagnostic_errors_and_legacy_totals_are_safe() {
++        let old = serde_json::json!({
++            "history_streamer": 0, "history_regular": 0,
++            "metadata_streamer": 0, "metadata_regular": 0,
++            "history_useful": 0, "history_empty": 5,
++            "api_hits": 0, "duplicates": 0,
++            "discovered_matches": 0, "metadata_posted": 0
++        });
++        let mut totals: scheduler::Totals = serde_json::from_value(old).unwrap();
++        record_gc_error(
++            &GcError::GcUnavailable("match history: timed out after 15s".into()),
++            &mut totals,
++        );
++        record_gc_error(&GcError::HistoryPrivate, &mut totals);
++        record_gc_error(&GcError::GcRateLimited, &mut totals);
++        record_gc_error(
++            &GcError::GcHandshakeFailed("GC handshake: timed out after 15s".into()),
++            &mut totals,
++        );
++        record_gc_error(&GcError::RelayCancelled, &mut totals);
++        record_gc_error(&GcError::GcUnavailable("bad response".into()), &mut totals);
++        assert_eq!(totals.history_empty, 5);
++        assert_eq!(totals.gc_timeout, 2);
++        assert_eq!(totals.gc_history_private, 1);
++        assert_eq!(totals.gc_rate_limited, 1);
++        assert_eq!(totals.gc_handshake_error, 1);
++        assert_eq!(totals.gc_error, 1);
++    }
 +}
 diff --git a/src/gc/store.rs b/src/gc/store.rs
 index 03b6b14..233bf01 100644
