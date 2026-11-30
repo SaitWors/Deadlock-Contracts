@@ -238,6 +238,24 @@ sudo systemctl is-active contract-relay-manager.service contract-relay-publisher
 
 Перезапуск контейнера использует его сохранённый режим. При последующем пересоздании используйте все четыре Compose-файла, тот же закреплённый образ и сохранённые значения `RELAY_INGEST_USER`, `RELAY_INGEST_HOME` и `RELAY_SCHEDULER_MODE`. Если прежний журнал потерян, восстановите его из подтверждённого состояния с учётом всех последующих расходов перед включением active.
 
+### Восстановление Ingest после перезагрузки (опционально)
+
+Каталог `/run/contract-relay-collector` находится в tmpfs. Docker может попытаться поднять Ingest раньше, чем systemd создаст каталог менеджера. Отдельная oneshot-служба делает одну попытку запуска уже существующего остановленного контейнера после Docker и менеджера. Она не пересоздаёт контейнер, не меняет режим, образ, квоты, тома или Steam-сессию и не запускает другие контейнеры. Уже работающий или перезапускающийся контейнер оставляет без изменений.
+
+После активации проверенного релиза менеджера выполните предварительную проверку на MCG. Она не запускает и не останавливает контейнеры.
+
+```bash
+cd /opt/contract-relay-manager/current
+sudo env -u DOCKER_CONTEXT -u DOCKER_HOST /usr/bin/python3 -E -s -B -m relay.recovery --check-only
+sudo install -m 0644 relay/systemd/contract-relay-recovery.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable contract-relay-recovery.service
+```
+
+Продолжайте только при `preflight_ok`. Для нестандартного имени контейнера передайте `--container` при проверке и установите `Environment=RELAY_INGEST_CONTAINER=...` через systemd drop-in. После очередной плановой перезагрузки проверьте `systemctl status contract-relay-recovery.service`, `journalctl -u contract-relay-recovery.service -b`, статус Ingest и свежесть heartbeat. `start_requested` означает принятие Docker-команды, а не успешную авторизацию Steam или наличие матчей. При отказе сначала разберите код ошибки; не удаляйте журнал квот. Служба не ждёт свежих участников: сам Ingest проверяет срок допуска и блокирует GC при отсутствии свежих данных.
+
+Служба не устанавливается и не включается автоматически. При обновлении установите unit из нового релиза повторно. Перед намеренной остановкой Ingest или откатом на прежний релиз отключите её командой `sudo systemctl disable --now contract-relay-recovery.service`. Отключение oneshot не останавливает Ingest; штатную политику Docker restart необходимо учитывать отдельно. Служба использует привилегированный локальный Docker socket, поэтому её код и unit должны оставаться доступными на запись только администратору. Она не является watchdog и не повторяет попытки при поздней сетевой готовности или повреждённой конфигурации.
+
 ### Активация и откат
 
 После проверки shadow и согласования допустимости автоматизации запустите Ingest в `active`. При необходимости задайте меньшие эффективные лимиты через `RELAY_HISTORY_LIMIT` и `RELAY_METADATA_LIMIT`. Синхронизируйте часы MCG. Перед переключением убедитесь, что сохранён прежний журнал `gc-quota.json` на постоянном томе.
