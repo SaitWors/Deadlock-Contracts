@@ -511,3 +511,69 @@ def test_manager_accepts_only_eligible_incoming_and_recovers_a_lost_steam_reply(
     assert accepted == [steam_id]
     assert protocol.read_json(collector)["accounts"] == [45678]
     assert existing_friend.get(PROFILE).json()["connection"]["status"] == "connected"
+
+
+def test_health_is_private_node_scoped_and_read_only(relay, monkeypatch):
+    factory, player = relay
+    _, user = player()
+    route = API + "/health"
+    now = utcnow()
+    monkeypatch.setattr(relay_protocol, "utcnow", lambda: now)
+    assert user.get(route).status_code == 401
+    assert user.get(route, headers=auth(TOKEN[:-1] + "z")).status_code == 401
+    initial = user.get(route, headers=auth())
+    assert initial.status_code == 200
+    assert initial.headers["Cache-Control"] == "private, no-store"
+    assert initial.json()["manager"]["status"] == "unknown"
+    assert initial.json()["ingest"]["container_status"] == "unknown"
+    assert initial.json()["scheduler"]["status"] == "unknown"
+    report = payload(now, ingest={
+        "container_status": "running", "gc_logs": "recent", "observed_at": now.isoformat(),
+        "steam_session": "active",
+        "scheduler": {
+            "mode": "active", "status": "no_tasks", "observed_at": int(now.timestamp()),
+            "totals": {"history_streamer": 7},
+        },
+    })
+    assert user.post(API + "/heartbeat", headers=auth(), json=report).status_code == 200
+    result = user.get(route, headers=auth()).json()
+    assert result["timeweb"]["status"] == "reachable"
+    assert result["manager"]["status"] == "online"
+    assert result["ingest"]["container_status"] == "running"
+    assert result["ingest"]["steam_session"] == "active"
+    assert result["scheduler"]["status"] == "no_tasks"
+    assert set(result) == {"protocol_version", "timeweb", "manager", "ingest", "scheduler"}
+    assert "totals" not in result["scheduler"]
+    assert user.get(route, headers=auth(OTHER)).json()["manager"]["status"] == "unknown"
+    with factory() as db:
+        assert db.scalar(select(func.count()).select_from(RelayHeartbeat)) == 1
+        db.get(RelayNode, "mcg").enabled = False
+        db.commit()
+    assert user.get(route, headers=auth()).status_code == 401
+
+
+def test_health_does_not_report_stale_observation_as_current(relay, monkeypatch):
+    _, player = relay
+    _, user = player()
+    now = utcnow()
+    monkeypatch.setattr(relay_protocol, "utcnow", lambda: now)
+    old = now - timedelta(minutes=6)
+    report = payload(now, ingest={
+        "container_status": "running", "gc_logs": "recent", "observed_at": now.isoformat(),
+        "steam_session": "active",
+        "scheduler": {"mode": "active", "status": "ready", "observed_at": int(old.timestamp())},
+    })
+    assert user.post(API + "/heartbeat", headers=auth(), json=report).status_code == 200
+    result = user.get(API + "/health", headers=auth()).json()
+    assert result["manager"]["status"] == "online"
+    assert result["ingest"]["freshness"] == "fresh"
+    assert result["scheduler"]["freshness"] == "stale"
+    assert result["scheduler"]["status"] == "unknown"
+    assert result["scheduler"]["mode"] is None
+    monkeypatch.setattr(relay_protocol, "utcnow", lambda: now + timedelta(minutes=6))
+    result = user.get(API + "/health", headers=auth()).json()
+    assert result["manager"]["status"] == "stale"
+    assert result["ingest"]["freshness"] == "stale"
+    assert result["ingest"]["container_status"] == "unknown"
+    assert result["ingest"]["steam_session"] == "unknown"
+    assert result["scheduler"]["status"] == "unknown"
