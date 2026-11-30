@@ -464,6 +464,42 @@ def _serialize_node(node: RelayNode, history: list[RelayHeartbeat], now: datetim
     }
 
 
+@router.get("/health")
+def relay_health(request: Request, response: Response, db: Session = Depends(get_db)) -> dict:
+    """Return only the authenticated node's current observations, not participant data."""
+    node = _authenticate(request, response, db)
+    now = utcnow()
+    view = _serialize_node(node, [], now)
+    ingest = node.ingest or {}
+    scheduler = ingest.get("scheduler") or {}
+    ingest_fresh = view["status"] == "online" and view["ingest_status"] == "fresh"
+    scheduler_fresh = ingest_fresh and view["scheduler_freshness"] == "fresh"
+    return {
+        "protocol_version": 1,
+        "timeweb": {"status": "reachable", "checked_at": iso(now)},
+        "manager": {
+            "status": view["status"],
+            "last_heartbeat_at": view["last_heartbeat_at"],
+            "last_observed_at": view["last_observed_at"],
+            "last_successful_cycle_at": view["last_successful_cycle_at"],
+        },
+        "ingest": {
+            "freshness": view["ingest_status"],
+            "observed_at": ingest.get("observed_at"),
+            "container_status": ingest.get("container_status", "unknown") if ingest_fresh else "unknown",
+            "steam_session": ingest.get("steam_session", "unknown") if ingest_fresh else "unknown",
+            "gc_logs": ingest.get("gc_logs", "unavailable") if ingest_fresh else "unavailable",
+            "error": ingest.get("error") if ingest_fresh else None,
+        },
+        "scheduler": {
+            "freshness": view["scheduler_freshness"],
+            "mode": scheduler.get("mode") if scheduler_fresh else None,
+            "status": scheduler.get("status", "unknown") if scheduler_fresh else "unknown",
+            "observed_at": scheduler.get("observed_at"),
+        },
+    }
+
+
 def build_admin_router(require_admin, require_owner) -> APIRouter:
     admin_router = APIRouter(prefix=ADMIN)
 
