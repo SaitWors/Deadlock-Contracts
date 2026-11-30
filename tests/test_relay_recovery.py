@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -113,6 +114,67 @@ class RecoveryTest(unittest.TestCase):
         with self.assertRaisesRegex(recovery.RecoveryError, "inspect_failed"):
             self.recover()
         self.runner.assert_called_once()
+
+
+class SystemdCollectorMountTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.private = self.root / "private"
+        self.private.mkdir(mode=0o700)
+        self.collector = self.root / "contract-relay-collector"
+        self.actual = self.private / self.collector.name
+        self.actual.mkdir()
+        self.collector.symlink_to(Path("private") / self.collector.name)
+        self.mount = {"Type": "bind", "Source": str(self.collector),
+                      "Destination": str(self.collector), "RW": False}
+        patched = patch.object(recovery, "COLLECTOR", str(self.collector))
+        patched.start()
+        self.addCleanup(patched.stop)
+        original = Path.lstat
+
+        def root_owned(path):
+            info = original(path)
+            if path in (self.root, self.private, self.collector):
+                values = list(info)
+                values[4] = 0
+                return os.stat_result(values)
+            return info
+
+        patched = patch.object(Path, "lstat", root_owned)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_accepts_systemd_dynamic_user_runtime_link(self):
+        recovery.verify_mount([self.mount], str(self.collector), False)
+
+    def test_refuses_arbitrary_link(self):
+        self.collector.unlink()
+        self.collector.symlink_to(self.root)
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.verify_mount([self.mount], str(self.collector), False)
+
+    def test_refuses_writable_private_parent(self):
+        self.private.chmod(0o777)
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.verify_mount([self.mount], str(self.collector), False)
+
+    def test_refuses_nested_link(self):
+        self.actual.rmdir()
+        self.actual.symlink_to(self.root)
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.verify_mount([self.mount], str(self.collector), False)
+
+    def test_refuses_writable_collector_mount(self):
+        self.mount["RW"] = True
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.verify_mount([self.mount], str(self.collector), False)
+
+    def test_refuses_link_for_other_mount(self):
+        with patch.object(recovery, "COLLECTOR", "/not-collector"):
+            with self.assertRaises(recovery.RecoveryError):
+                recovery.verify_mount([self.mount], str(self.collector), False)
 
 
 if __name__ == "__main__":
