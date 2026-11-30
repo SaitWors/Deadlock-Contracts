@@ -32,7 +32,9 @@ INGEST_TIMES = {
 }
 FRIEND_STATES = {"connected", "disconnected", "unknown", "error"}
 SCHEDULER_MODES = ("legacy", "shadow", "active")
-SCHEDULER_STATES = ("ready", "stale_input", "blocked", "no_tasks", "api_unavailable", "session_unavailable", "auth_unavailable")
+SCHEDULER_STATES = (
+    "ready", "stale_input", "blocked", "no_tasks", "api_unavailable", "session_unavailable", "auth_unavailable",
+)
 SCHEDULER_OPERATIONS = ("history", "metadata")
 SCHEDULER_REASONS = (
     "selected", "paced", "cooldown", "quota", "reserve", "stale_input", "no_friendship", "api_hit",

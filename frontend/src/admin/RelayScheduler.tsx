@@ -232,9 +232,12 @@ function SchedulerPanel({ observation, stale, language }: SchedulerProps) {
   const metrics =
     totals &&
     ([
-      [copy("Полезные запросы истории", "Useful history requests"), totals.history_useful],
       [
-        copy("Запросы истории без новых матчей", "History requests without new matches"),
+        copy("Запросы с подходящими матчами", "History requests with matching rows"),
+        totals.history_useful,
+      ],
+      [
+        copy("Запросы без подходящих матчей", "History requests without matching rows"),
         totals.history_empty,
       ],
       [copy("Задачи с данными из API", "Tasks with data in the API"), totals.api_hits],
