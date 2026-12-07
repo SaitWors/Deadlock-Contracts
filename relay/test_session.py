@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from relay import session
 from relay.protocol import RequestFailed
-from relay.steam_friends import SteamSession
+from relay.steam_friends import MISSING_COMMUNITY_COOKIE, SteamSession
 
 
 NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
@@ -77,6 +77,15 @@ class SteamSessionTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.path.write_text(candidate, encoding="ascii")
                 self.assertEqual(self.steam.credential_status(NOW), {"credential": "invalid", "reason": reason})
+
+    def test_systemd_fallback_is_missing_and_cannot_be_installed(self):
+        self.path.write_text(MISSING_COMMUNITY_COOKIE, encoding="ascii")
+        with patch.object(self.steam.opener, "open") as request:
+            self.assertEqual(self.steam.credential_status(NOW), {"credential": "missing"})
+            result = session.install_credential(self.path, ACCOUNT, MISSING_COMMUNITY_COOKIE, NOW)
+            self.assertEqual(result, {"credential": "invalid", "reason": "invalid_format"})
+            self.assertEqual(self.path.read_text(encoding="ascii"), MISSING_COMMUNITY_COOKIE)
+            request.assert_not_called()
 
     def test_manual_install_rejects_bad_replacements_without_touching_current_credential(self):
         expiry = int((NOW + timedelta(days=2)).timestamp())

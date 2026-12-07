@@ -11,7 +11,7 @@ from uuid import UUID
 
 from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -25,7 +25,9 @@ from .security import rate_limit_allow
 from .services.auth import STEAM_ID64_BASE, require_csrf
 from .services.relay_effectiveness import summary as effectiveness_summary
 from .services.relay_notifications import queue_application
-from .services.relay_state import FRESHNESS, friendship_query, iso, observation_allowed, summarize_connection, utc
+from .services.relay_state import (
+    FRESHNESS, community_view, friendship_query, iso, observation_allowed, record_community, summarize_connection, utc,
+)
 from .services.relay_tasks import task_snapshot
 
 
@@ -153,6 +155,51 @@ class IngestObservation(Strict):
     error: Literal["docker_inspect_failed", "docker_logs_failed"] | None = None
 
 
+def _community_time(value: object) -> datetime:
+    if not isinstance(value, str) or not 1 <= len(value) <= 40:
+        raise ValueError("Invalid Community timestamp")
+    parsed = datetime.fromisoformat(value)
+    if parsed.utcoffset() != timedelta(0):
+        raise ValueError("Expected UTC Community timestamp")
+    return parsed
+
+
+CommunityTime = Annotated[AwareDatetime, BeforeValidator(_community_time)]
+
+
+class CommunityObservation(Strict):
+    credential: Literal["valid", "expiring", "expired", "missing", "invalid", "unavailable"]
+    observed_at: CommunityTime
+    expires_at: Annotated[int, Field(strict=True, ge=1, le=253402300799)] | None = None
+    relationship_check: Literal["confirmed", "rejected", "unavailable", "unchecked"]
+    relationship_checked_at: CommunityTime | None = None
+    last_confirmed_at: CommunityTime | None = None
+    reason: Literal["account_mismatch", "invalid_format", "invalid_audience"] | None = None
+    renewal_mode: Literal["manual", "automatic"]
+    renewal_status: Literal["failed", "refresh_expired", "refresh_rejected", "reauthorization_required"] | None = None
+    last_renewal_attempt_at: CommunityTime | None = None
+    last_renewal_success_at: CommunityTime | None = None
+    next_renewal_at: CommunityTime | None = None
+
+    @model_validator(mode="after")
+    def check_consistency(self):
+        usable = self.credential in ("valid", "expiring")
+        if (self.expires_at is not None) != (usable or self.credential == "expired"):
+            raise ValueError("Unexpected Community expiry")
+        if self.reason is not None and self.credential != "invalid":
+            raise ValueError("Unexpected Community credential reason")
+        checked = self.relationship_check != "unchecked"
+        if checked != (self.relationship_checked_at is not None) or (checked and not usable):
+            raise ValueError("Unexpected Community relationship observation")
+        if self.relationship_check == "confirmed" and self.last_confirmed_at != self.relationship_checked_at:
+            raise ValueError("Expected time of confirmed Community check")
+        if self.relationship_checked_at and self.last_confirmed_at and self.last_confirmed_at > self.relationship_checked_at:
+            raise ValueError("Unexpected time of confirmed Community check")
+        if self.renewal_mode == "manual" and (self.renewal_status or self.next_renewal_at):
+            raise ValueError("Unexpected automatic Community renewal state")
+        return self
+
+
 def _protocol_version(value):
     if type(value) is not int or value != 1:
         raise ValueError("Unsupported Relay protocol version")
@@ -167,6 +214,7 @@ class Heartbeat(Strict):
     agent_version: VERSION
     observed_at: AwareDatetime
     ingest: IngestObservation
+    steam_community: CommunityObservation | None = None
     events: Annotated[list[EventCode], Field(max_length=4)] = Field(default_factory=list)
     last_successful_cycle_at: AwareDatetime | None = None
 
@@ -326,6 +374,7 @@ def heartbeat(payload: Heartbeat, request: Request, response: Response, db: Sess
     now = utcnow()
     _check_time(payload.observed_at, now)
     ingest = payload.ingest
+    community = payload.steam_community
     scheduler_observed_at = datetime.fromtimestamp(ingest.scheduler.observed_at, timezone.utc) if ingest.scheduler else None
     timestamps = (
         ingest.observed_at, ingest.container_started_at, ingest.last_gc_event_at,
@@ -333,10 +382,15 @@ def heartbeat(payload: Heartbeat, request: Request, response: Response, db: Sess
         ingest.last_salt_upload.at if ingest.last_salt_upload else None, payload.last_successful_cycle_at,
         scheduler_observed_at,
     )
+    if community is not None:
+        timestamps += (community.observed_at, community.relationship_checked_at, community.last_confirmed_at,
+                       community.last_renewal_attempt_at, community.last_renewal_success_at)
+        if community.credential == "expired" and community.expires_at > (now + CLOCK_SKEW).timestamp():
+            raise HTTPException(422, "Community expiry is in the future")
     if any(value and value > now + CLOCK_SKEW for value in timestamps):
         raise HTTPException(422, "Relay telemetry timestamp is in the future")
     if node.last_observed_at and payload.observed_at <= utc(node.last_observed_at):
-        return _accepted(0)
+        return {**_accepted(0), "steam_community_supported": True}
 
     node.last_observed_at = payload.observed_at
     node.last_heartbeat_at = now
@@ -345,7 +399,15 @@ def heartbeat(payload: Heartbeat, request: Request, response: Response, db: Sess
         node.last_successful_cycle_at is None or payload.last_successful_cycle_at > utc(node.last_successful_cycle_at)
     ):
         node.last_successful_cycle_at = payload.last_successful_cycle_at
-    node.ingest = ingest.model_dump(mode="json", exclude_none=True)
+    stored = ingest.model_dump(mode="json", exclude_none=True)
+    if community is not None:
+        stored["steam_community"] = record_community(
+            node.steam_community, community.model_dump(mode="json", exclude_none=True), now,
+        )
+    elif "steam_community" not in payload.model_fields_set and node.steam_community is not None:
+        # Legacy heartbeats leave the last observation to age out. Explicit null clears it.
+        stored["steam_community"] = node.steam_community
+    node.ingest = stored
     db.add(RelayHeartbeat(
         node_id=node.id, observed_at=payload.observed_at, received_at=now,
         events=sorted(set(payload.events)), container_status=ingest.container_status,
@@ -357,7 +419,7 @@ def heartbeat(payload: Heartbeat, request: Request, response: Response, db: Sess
     )
     db.execute(delete(RelayHeartbeat).where(RelayHeartbeat.id.in_(overflow)))
     db.commit()
-    return _accepted(1)
+    return {**_accepted(1), "steam_community_supported": True}
 
 
 @router.post("/friendship-status")
@@ -469,7 +531,8 @@ def _serialize_node(node: RelayNode, history: list[RelayHeartbeat], now: datetim
         "scheduler_freshness": scheduler_freshness,
         "last_observed_at": iso(node.last_observed_at), "last_heartbeat_at": iso(node.last_heartbeat_at),
         "last_successful_cycle_at": iso(node.last_successful_cycle_at), "agent_version": node.agent_version,
-        "ingest": node.ingest,
+        "ingest": {key: value for key, value in node.ingest.items() if key != "steam_community"} if node.ingest else None,
+        "steam_community": community_view(node, now, enabled=effective),
         "history": [
             {"observed_at": iso(row.observed_at), "received_at": iso(row.received_at),
              "events": row.events, "container_status": row.container_status}
@@ -490,6 +553,7 @@ def relay_health(request: Request, response: Response, db: Session = Depends(get
     scheduler_fresh = ingest_fresh and view["scheduler_freshness"] == "fresh"
     return {
         "protocol_version": 1,
+        **({"steam_community": view["steam_community"]} if view["steam_community"] is not None else {}),
         "timeweb": {"status": "reachable", "checked_at": iso(now)},
         "manager": {
             "status": view["status"],

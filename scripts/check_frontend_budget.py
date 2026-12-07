@@ -22,6 +22,7 @@ LIMITS = {
     "javascript_shared": 855_000,
     "javascript_souls": 31_000,
     "javascript_relay_scheduler": 10_000,
+    "javascript_relay_community": 3_500,
     "initial_javascript": 310_000,
     # Five themes, responsive Gwent board/hand and existing legacy surfaces.
     # Measured 468,676 B; retain a narrow 25 KB increase for the new stylesheet.
@@ -32,7 +33,6 @@ LIMITS = {
     "assets_total": 3_100_000,
 }
 IMAGE_SUFFIXES = {".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"}
-RELAY_SCHEDULER_ENTRY = "src/admin/RelayScheduler.tsx"
 SOULS_LAZY_ENTRIES = ("SoulWallet", "SoulsAdmin", "ExtractDialog", "SoulShatter")
 
 
@@ -48,21 +48,22 @@ class EntryScripts(HTMLParser):
             self.paths.add(Path(urlsplit(source).path).name)
 
 
-def relay_scheduler_size(dist: Path, entry: EntryScripts) -> int:
+def relay_chunk_size(dist: Path, entry: EntryScripts, component: str) -> int:
     path = dist / ".vite" / "manifest.json"
     if not path.is_file():
         return 0
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    chunk = manifest.get(RELAY_SCHEDULER_ENTRY)
+    source = f"src/admin/{component}.tsx"
+    chunk = manifest.get(source)
     if chunk is None:
         return 0
     file = Path(chunk["file"])
     if (
-        file.parent != Path("assets") or not file.name.startswith("RelayScheduler-") or file.suffix != ".js"
+        file.parent != Path("assets") or not file.name.startswith(component + "-") or file.suffix != ".js"
         or chunk.get("isDynamicEntry") is not True or file.name in entry.paths
-        or any(RELAY_SCHEDULER_ENTRY in other.get("imports", ()) for other in manifest.values())
+        or any(source in other.get("imports", ()) for other in manifest.values())
     ):
-        raise ValueError("Relay scheduler must be a dedicated lazy admin chunk")
+        raise ValueError(f"{component} must be a dedicated lazy admin chunk")
     return (dist / file).stat().st_size
 
 
@@ -103,7 +104,8 @@ def main() -> int:
         print("[frontend-budget] no initial JavaScript found", file=sys.stderr)
         return 2
     try:
-        relay_javascript = relay_scheduler_size(dist, entry)
+        relay_scheduler = relay_chunk_size(dist, entry, "RelayScheduler")
+        relay_community = relay_chunk_size(dist, entry, "RelayCommunity")
         souls_javascript = souls_size(dist, entry)
     except (KeyError, OSError, TypeError, ValueError) as error:
         print(f"[frontend-budget] {error}", file=sys.stderr)
@@ -115,9 +117,10 @@ def main() -> int:
     assets_total = sum(path.stat().st_size for path in files)
     observed = {
         "javascript_total": javascript_total,
-        "javascript_shared": javascript_total - relay_javascript - souls_javascript,
+        "javascript_shared": javascript_total - relay_scheduler - relay_community - souls_javascript,
         "javascript_souls": souls_javascript,
-        "javascript_relay_scheduler": relay_javascript,
+        "javascript_relay_scheduler": relay_scheduler,
+        "javascript_relay_community": relay_community,
         "initial_javascript": initial_javascript,
         "css_total": css_total,
         "largest_image": largest_image,

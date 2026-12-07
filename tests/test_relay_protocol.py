@@ -128,7 +128,9 @@ def test_heartbeat_replay_staleness_version_and_observed_quota(relay, monkeypatc
         "last_metadata_quota_signal_at": now.isoformat(), "steam_session": "unavailable",
     })
     route = API + "/heartbeat"
-    assert user.post(route, headers=auth(), json=report).json() == {"protocol_version": 1, "applied": 1}
+    assert user.post(route, headers=auth(), json=report).json() == {
+        "protocol_version": 1, "applied": 1, "steam_community_supported": True,
+    }
     assert user.post(route, headers=auth(), json=report).json()["applied"] == 0
     earlier = now - timedelta(seconds=1)
     assert user.post(route, headers=auth(), json=payload(earlier)).json()["applied"] == 0
@@ -146,6 +148,79 @@ def test_heartbeat_replay_staleness_version_and_observed_quota(relay, monkeypatc
     stale = next(node for node in admin.get(ADMIN).json()["nodes"] if node["id"] == "mcg")
     assert stale["status"] == "stale" and stale["ingest_status"] == "stale"
     assert stale["last_heartbeat_at"] == first["last_heartbeat_at"]
+
+
+def test_community_heartbeat_is_private_strict_and_separate_from_gc(relay, monkeypatch):
+    factory, player = relay
+    _, user = player()
+    admin_id, admin = player()
+    elevate(factory, admin_id, admin, role="ADMIN")
+    now = utcnow().replace(microsecond=0)
+    monkeypatch.setattr(relay_protocol, "utcnow", lambda: now)
+    instant = now.isoformat()
+    snapshot = {
+        "credential": "expiring", "expires_at": int((now + timedelta(minutes=9)).timestamp()),
+        "observed_at": instant, "relationship_check": "confirmed",
+        "relationship_checked_at": instant, "last_confirmed_at": instant, "renewal_mode": "manual",
+    }
+    ingest = {"container_status": "running", "gc_logs": "recent", "steam_session": "active"}
+    route = API + "/heartbeat"
+
+    def send(community, token=TOKEN):
+        return user.post(route, json=payload(now, ingest=ingest, steam_community=community), headers=auth(token))
+
+    secret = "private-token-is-never-returned"
+    for fields in (
+        {"cookie": secret}, {"reason": secret}, {"expires_at": True}, {"expires_at": 2**64},
+        {"observed_at": "X" * 41}, {"observed_at": int(now.timestamp())}, {"observed_at": "2026-11-28"},
+        {"relationship_checked_at": None}, {"last_confirmed_at": None}, {"credential": "invalid"},
+        {"observed_at": (now + timedelta(minutes=3)).isoformat()}, {"renewal_mode": "anything"},
+        {"renewal_status": "failed"}, {"next_renewal_at": instant},
+    ):
+        rejected = send({**snapshot, **fields})
+        assert rejected.status_code == 422, fields
+        assert secret not in rejected.text
+    assert user.post(route, json=payload(now, steam_community=snapshot)).status_code == 401
+    assert user.get(ADMIN).status_code == 403
+    assert send(snapshot).json()["applied"] == 1
+
+    def node():
+        return next(row for row in admin.get(ADMIN).json()["nodes"] if row["id"] == "mcg")
+
+    first = node()
+    assert first["ingest"] == ingest
+    assert first["steam_community"]["status"] == "expiring"
+    assert first["steam_community"]["relationship_check"] == "confirmed"
+    assert "cycle" not in first["steam_community"]
+    assert "steam_community" not in user.get(API + "/health", headers=auth(OTHER)).json()
+    assert user.get(API + "/health", headers=auth()).json()["steam_community"] == first["steam_community"]
+
+    initial = now
+    now = initial + timedelta(minutes=6)
+    assert send(snapshot).status_code == 200
+    assert node()["status"] == "online"
+    assert node()["steam_community"]["status"] == "stale"
+    assert node()["steam_community"]["relationship_check"] == "unknown"
+    # Legacy managers can continue sending a normal heartbeat. They cannot make the old session fresh.
+    now += timedelta(minutes=1)
+    assert user.post(route, json=payload(now, ingest=ingest), headers=auth()).status_code == 200
+    assert node()["steam_community"]["status"] == "stale"
+
+    now = initial + timedelta(minutes=10)
+    latest = node()["steam_community"]
+    assert latest["status"] == "expired"
+    assert latest["expiry_inferred"] and latest["requires_manual_authorization"]
+
+    with factory() as db:
+        db.get(RelayNode, "mcg").enabled = False
+        db.commit()
+    assert node()["steam_community"]["status"] == "disabled"
+    assert not node()["steam_community"]["requires_manual_authorization"]
+    with factory() as db:
+        db.get(RelayNode, "mcg").enabled = True
+        db.commit()
+    assert send(None).status_code == 200
+    assert node()["steam_community"] is None
 
 
 def test_scheduler_heartbeat_accepts_bounded_telemetry_and_tracks_independent_freshness(relay, monkeypatch):

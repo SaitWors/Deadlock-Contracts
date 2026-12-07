@@ -70,6 +70,67 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(heartbeat["events"], ["host_snapshot_unavailable"])
         self.assertEqual(heartbeat["ingest"], {"container_status": "unknown", "gc_logs": "unavailable"})
 
+    def test_community_heartbeat_negotiates_and_falls_back_to_old_api(self):
+        collector, queue = self.root / "participants.json", self.root / "queue.json"
+        steam = self.steam_session(NOW)
+        steam.credential_status.return_value = {"credential": "expired", "expires_at": int(NOW.timestamp())}
+        cycle = self.cycle(steam_session=steam, collector=collector, scheduler_queue=queue)
+        bodies = []
+        modern = True
+
+        def request(path, body):
+            self.assertEqual(path, "/heartbeat")
+            bodies.append(body)
+            if not modern and "steam_community" in body:
+                raise protocol.RequestFailed(422)
+            return {"steam_community_supported": True} if modern else {"applied": 1}
+
+        self.client.request.side_effect = request
+        self.assertEqual(cycle.tick(NOW), 60)
+        self.assertNotIn("steam_community", bodies[-1])
+        self.assertEqual(cycle.tick(NOW + timedelta(minutes=1)), 60)
+        view = bodies[-1]["steam_community"]
+        self.assertEqual(view["credential"], "expired")
+        self.assertEqual(view["renewal_mode"], "manual")
+        self.assertNotIn("steam_session", bodies[-1]["ingest"])
+        self.assertFalse(collector.exists())
+        self.assertFalse(queue.exists())
+        steam.relationships.assert_not_called()
+
+        modern = False
+        self.assertEqual(cycle.tick(NOW + timedelta(minutes=2)), 60)
+        self.assertIn("steam_community", bodies[-2])
+        self.assertEqual(bodies[-1], {key: value for key, value in bodies[-2].items() if key != "steam_community"})
+        self.assertEqual(cycle.tick(NOW + timedelta(minutes=3)), 60)
+        self.assertEqual(len([body for body in bodies if "steam_community" in body]), 2)
+
+    def test_heartbeat_only_can_clear_an_old_community_report(self):
+        self.client.request.return_value = {"steam_community_supported": True}
+        cycle = self.cycle(heartbeat_only=True)
+        cycle.tick(NOW)
+        self.assertNotIn("steam_community", self.client.request.call_args.args[1])
+        cycle.tick(NOW + timedelta(minutes=1))
+        self.assertIsNone(self.client.request.call_args.args[1]["steam_community"])
+
+    def test_community_snapshot_whitelists_data_and_preserves_actual_observation_time(self):
+        old = NOW - timedelta(minutes=8)
+        report = {
+            "observed_at": old.isoformat(), "credential": "invalid", "reason": "invalid_format",
+            "relationship_check": "unchecked", "last_confirmed_at": (old - timedelta(minutes=2)).isoformat(),
+            "refresh_token": "do-not-export", "raw": "do-not-export", "password": "do-not-export",
+        }
+        safe = protocol.community_snapshot(report)
+        self.assertEqual(safe, {
+            "observed_at": report["observed_at"], "credential": "invalid", "reason": "invalid_format",
+            "relationship_check": "unchecked", "last_confirmed_at": report["last_confirmed_at"],
+            "renewal_mode": "manual",
+        })
+        legacy = {
+            "credential": "expiring", "expires_at": int(NOW.timestamp()),
+            "observed_at": old.isoformat(), "relationship_check": "confirmed",
+        }
+        self.assertEqual(protocol.community_snapshot(legacy)["relationship_check"], "unchecked")
+
     def test_pending_heartbeat_retries_after_restart(self):
         self.status()
         client = self.client

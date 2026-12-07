@@ -2,11 +2,13 @@ import { lazy, Suspense, useEffect, useState } from "react"
 import { ApiError, request, useResource } from "../community/api"
 import { LoadState } from "../community/Shared"
 import { useLanguage, type Language } from "../i18n"
+import type { CommunitySession } from "./RelayCommunity"
 import type { Latency, PriorityCohort, SchedulerObservation } from "./RelayScheduler"
 import "./contract-relay-admin.css"
 
 const endpoint = "/api/admin/contract-relay"
 const isAdminAccessDenied = (status: number | null) => status === 401 || status === 403
+const RelayCommunity = lazy(() => import("./RelayCommunity"))
 const RelayScheduler = lazy(() => import("./RelayScheduler"))
 
 type NodeAction = "enable" | "disable" | "revoke"
@@ -46,6 +48,7 @@ type RelayNode = {
   ingest_status?: "fresh" | "stale" | "unknown"
   scheduler_freshness?: "fresh" | "stale" | "unknown"
   ingest: IngestObservation | null
+  steam_community?: CommunitySession | null
   history: Array<{
     observed_at: string
     received_at: string
@@ -197,7 +200,7 @@ function NodePanel({
     [copy("Контейнер", "Container"), state(ingest?.container_status)],
     [copy("Журнал GC", "GC log"), state(ingest?.gc_logs)],
     [copy("Последнее событие GC", "Last GC event"), date(ingest?.last_gc_event_at)],
-    [copy("Сессия Steam", "Steam session"), state(ingest?.steam_session)],
+    [copy("Сессия Steam GC", "Steam GC session"), state(ingest?.steam_session)],
     ...(!ingest?.scheduler || ingest.scheduler.mode === "legacy"
       ? ([
           [
@@ -257,6 +260,13 @@ function NodePanel({
           </div>
         ))}
       </dl>
+      <Suspense>
+        <RelayCommunity
+          session={node.steam_community}
+          disabled={node.status === "disabled"}
+          date={date}
+        />
+      </Suspense>
       {ingest?.scheduler && (
         <Suspense>
           <RelayScheduler

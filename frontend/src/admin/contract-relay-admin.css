@@ -66,12 +66,14 @@
   vertical-align: top;
 }
 
-.dc-relay-scheduler {
+.dc-relay-scheduler,
+.dc-relay-community {
   border-top: 1px solid var(--admin-line-soft, currentColor);
   padding-block: 0.9rem;
 }
 
 .dc-relay-scheduler h4,
+.dc-relay-community h4,
 .dc-relay-priority-cohorts h4 {
   margin-block: 0 0.5rem;
 }
@@ -105,4 +107,20 @@
 .dc-relay-consent-id {
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.dc-relay-community [data-tone="ok"] {
+  color: var(--ns-success);
+}
+
+.dc-relay-community [data-tone="warn"] {
+  color: var(--ns-warning);
+}
+
+.dc-relay-community [data-tone="error"] {
+  color: var(--ns-danger);
+}
+
+.dc-relay-community [data-tone="muted"] {
+  color: var(--ns-muted);
 }

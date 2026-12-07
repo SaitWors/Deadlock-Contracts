@@ -28,6 +28,7 @@ REQUEST_RECIPIENT = 2
 FRIEND = 3
 JWT = re.compile(r"[\w-]+\.[\w-]+\.[\w-]+", re.ASCII)
 MAX_COOKIE_BYTES = 8192
+MISSING_COMMUNITY_COOKIE = "relay-community-unconfigured"
 EXPIRY_WARNING_SECONDS = 24 * 60 * 60
 
 
@@ -184,6 +185,8 @@ class SteamSession:
             raise SteamCredentialFailure("unavailable") from None
         except ValueError:
             raise SteamCredentialFailure("invalid", reason="invalid_format") from None
+        if candidate.strip() == MISSING_COMMUNITY_COOKIE:
+            raise SteamCredentialFailure("missing")
         return parse_community_credential(candidate, self.account, time.time() if now is None else now)
 
     def credential_status(self, now: datetime) -> dict:

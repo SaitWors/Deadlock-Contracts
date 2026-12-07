@@ -21,6 +21,11 @@ class RelayNode(Base):
     agent_version: Mapped[str | None] = mapped_column(String(32))
     ingest: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
+    @property
+    def steam_community(self) -> dict | None:
+        # Store the envelope in existing JSON. API views expose it separately from Ingest.
+        return (self.ingest or {}).get("steam_community")
+
 
 class RelayHeartbeat(Base):
     __tablename__ = "relay_heartbeats"
