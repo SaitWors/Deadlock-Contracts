@@ -7,15 +7,23 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import warnings
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .steam_friends import SteamCredentialFailure, SteamSession, credential_metadata, parse_community_credential, steam_id64
+from .protocol import RequestFailed
+from .steam_friends import (
+    COMMUNITY, SteamCredentialFailure, SteamSession, credential_metadata, parse_community_credential,
+    steam_id64, steam_token_claims,
+)
 
 
 SYSTEM_CREDENTIAL = Path("/etc/contract-relay-manager/steam-login-secure")
 USABLE = {"valid", "expiring"}
+RENEWAL_ATTEMPTS = 3
+MAX_RENEWAL_RETRY_DELAY = 30
 
 
 def install_credential(path: Path, account: str, candidate: str, now: datetime) -> dict:
@@ -41,6 +49,55 @@ def install_credential(path: Path, account: str, candidate: str, now: datetime) 
     finally:
         Path(temporary).unlink(missing_ok=True)
     return credential_metadata(expires_at, timestamp)
+
+
+def renew_credential(
+    path: Path, account: str, refresh_token: str, provider: Callable[[str], tuple[str, str]],
+) -> dict:
+    """Install a cookie returned as (domain, value) by a provider. No live provider is wired."""
+    try:
+        account = steam_id64(account)
+        subject, audiences, expires_at = steam_token_claims(refresh_token)
+    except ValueError:
+        return {"renewal": "rejected", "reason": "invalid_format"}
+    if subject != account:
+        return {"renewal": "rejected", "reason": "account_mismatch"}
+    if not {"web", "derive"} <= audiences or audiences & {"client", "mobile"}:
+        return {"renewal": "rejected", "reason": "invalid_audience"}
+
+    for attempt in range(RENEWAL_ATTEMPTS):
+        if expires_at <= time.time():
+            return {"renewal": "reauthorization_required", "reason": "expired"}
+        try:
+            domain, candidate = provider(refresh_token)
+        except (RequestFailed, OSError) as error:
+            failure = error if isinstance(error, RequestFailed) else RequestFailed()
+        except Exception:
+            return {"renewal": "provider_failed"}
+        else:
+            break
+
+        if failure.status in (401, 403):
+            return {"renewal": "reauthorization_required", "reason": "refresh_token_rejected"}
+        if failure.status not in (None, 408, 429, 500, 502, 503, 504):
+            return {"renewal": "provider_failed"}
+        delay = max(2**attempt, failure.retry_after)
+        if attempt + 1 == RENEWAL_ATTEMPTS or delay > MAX_RENEWAL_RETRY_DELAY:
+            report = {"renewal": "provider_unavailable"}
+            if failure.retry_after > 0:
+                report["retry_after_seconds"] = failure.retry_after
+            return report
+        time.sleep(delay)
+
+    if not isinstance(domain, str) or domain.removeprefix(".").lower() != COMMUNITY.removeprefix("https://"):
+        return {"renewal": "rejected", "reason": "invalid_domain"}
+    if not isinstance(candidate, str):
+        return {"renewal": "rejected", "reason": "invalid_format"}
+    try:
+        report = install_credential(path, account, candidate, datetime.now(timezone.utc))
+    except OSError:
+        return {"renewal": "install_failed"}
+    return {"renewal": "installed" if report["credential"] in USABLE else "rejected", **report}
 
 
 def main() -> int:
