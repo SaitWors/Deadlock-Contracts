@@ -17,11 +17,31 @@ concurrency:
 jobs:
   backend:
     name: Backend / pytest
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Verify Relay credential fallback on systemd 255
+        run: |
+          systemd --version
+          systemd-analyze verify --recursive-errors=no relay/systemd/contract-relay-manager.service
+          bash -n relay/deploy.sh
+          fallback=$(sed -n 's/^SetCredential=//p' relay/systemd/contract-relay-manager.service)
+          test "$fallback" = steam-login-secure:relay-community-unconfigured
+          directory=$(mktemp -d)
+          trap 'rm -f -- "$directory/cookie"; rmdir -- "$directory"' EXIT
+          test_credential() {
+            sudo systemd-run --quiet --wait --pipe --collect --expand-environment=no \
+              -p DynamicUser=yes -p NoNewPrivileges=yes -p ProtectSystem=strict \
+              -p "SetCredential=$fallback" -p "LoadCredential=steam-login-secure:$directory/cookie" \
+              /bin/sh -eu -c 'test "$(cat "$CREDENTIALS_DIRECTORY/steam-login-secure")" = "$1"; test ! -r "$2"' \
+              sh "$1" "$directory/cookie"
+          }
+          test_credential relay-community-unconfigured
+          (umask 077; printf '%s' test-only-community-cookie > "$directory/cookie")
+          test_credential test-only-community-cookie
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
