@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react"
 import { ApiError, request, useResource } from "../community/api"
 import { LoadState } from "../community/Shared"
 import { useLanguage, type Language } from "../i18n"
@@ -228,7 +228,7 @@ function CommunityPanel({
               `${number.format(Math.floor(remaining / 60))} мин ${number.format(remaining % 60)} с`,
               `${number.format(Math.floor(remaining / 60))} m ${number.format(remaining % 60)} s`,
             )
-  const rows = [
+  const rows: Array<[string, ReactNode]> = [
     [
       copy("Авторизация", "Authorization"),
       <strong data-tone={tone}>
@@ -236,40 +236,40 @@ function CommunityPanel({
         {inferred && copy(" по сроку cookie", " by cookie expiry")}
       </strong>,
     ],
-    ...(session && !disabled
-      ? [
-          [copy("Проверка дружбы", "Friendship check"), relationships[relationship ?? "unknown"]],
-          [copy("Отчёт авторизации", "Session observed at"), date(session.observed_at)],
-          [copy("Проверена в", "Checked at"), date(session.relationship_checked_at)],
-          [copy("Последнее подтверждение", "Last confirmed"), date(session.last_confirmed_at)],
-          [
-            copy("Режим обновления", "Renewal mode"),
-            session.renewal_mode === "automatic"
-              ? copy("Автоматический", "Automatic")
-              : copy("Ручной", "Manual"),
-          ],
-          [copy("Действует до", "Expires at"), date(end?.toISOString())],
-          [copy("До истечения", "Time remaining"), duration],
-          [
-            copy("Последняя попытка обновления", "Last renewal attempt"),
-            date(session.last_renewal_attempt_at),
-          ],
-          [
-            copy("Успешное обновление", "Last successful renewal"),
-            date(session.last_renewal_success_at),
-          ],
-          [
-            copy("Следующая попытка", "Next attempt"),
-            session.renewal_mode === "manual"
-              ? copy("Не запланирована", "Unscheduled")
-              : date(session.next_renewal_at),
-          ],
-          ...(fresh && reason && Object.hasOwn(reasons, reason)
-            ? [[copy("Причина", "Reason"), reasons[reason]]]
-            : []),
-        ]
-      : []),
-  ] as const
+  ]
+  if (session && !disabled) {
+    rows.push(
+      [copy("Проверка дружбы", "Friendship check"), relationships[relationship ?? "unknown"]],
+      [copy("Отчёт авторизации", "Session observed at"), date(session.observed_at)],
+      [copy("Проверена в", "Checked at"), date(session.relationship_checked_at)],
+      [copy("Последнее подтверждение", "Last confirmed"), date(session.last_confirmed_at)],
+      [
+        copy("Режим обновления", "Renewal mode"),
+        session.renewal_mode === "automatic"
+          ? copy("Автоматический", "Automatic")
+          : copy("Ручной", "Manual"),
+      ],
+      [copy("Действует до", "Expires at"), date(end?.toISOString())],
+      [copy("До истечения", "Time remaining"), duration],
+      [
+        copy("Последняя попытка обновления", "Last renewal attempt"),
+        date(session.last_renewal_attempt_at),
+      ],
+      [
+        copy("Успешное обновление", "Last successful renewal"),
+        date(session.last_renewal_success_at),
+      ],
+      [
+        copy("Следующая попытка", "Next attempt"),
+        session.renewal_mode === "manual"
+          ? copy("Не запланирована", "Unscheduled")
+          : date(session.next_renewal_at),
+      ],
+    )
+    if (fresh && reason && Object.prototype.hasOwnProperty.call(reasons, reason)) {
+      rows.push([copy("Причина", "Reason"), reasons[reason]])
+    }
+  }
 
   return (
     <section className="dc-relay-community" aria-label="Steam Community">
