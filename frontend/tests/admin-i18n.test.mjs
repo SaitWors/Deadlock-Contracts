@@ -525,7 +525,7 @@ test("Steam Community uses its own freshness, countdown and translated status in
     panels.map((panel) => panel.querySelector("[data-tone]").dataset.tone),
     ["warn", "ok", "muted", "error", "muted", "muted", "warn", "warn", "warn"],
   )
-  assert.match(panels[0].textContent, /Подтверждена.*Ручной.*2 с/)
+  assert.match(panels[0].textContent, /Подтверждена.*Ручной.*00:00:02/)
   assert.match(panels[6].textContent, /Cookie для другого сервиса/)
   assert.match(panels[7].textContent, /Cookie отсутствует/)
   assert.match(panels[8].textContent, /Недоступна/)
@@ -538,7 +538,7 @@ test("Steam Community uses its own freshness, countdown and translated status in
   assert.match(panels[0].textContent, /Требуется ручная авторизация/)
   assert.equal(panels[0].querySelector("[data-tone]").dataset.tone, "error")
   await api.act(async () => doc.getElementById("switch-language").click())
-  assert.match(panels[0].textContent, /Expired by cookie expiry/)
+  assert.match(panels[0].textContent, /Session expired by cookie expiry/)
   assert.match(panels[2].textContent, /Stale data/)
   assert.match(panels[3].textContent, /Rejected by Steam/)
   assert.match(panels[4].textContent, /Unknown/)
@@ -547,7 +547,7 @@ test("Steam Community uses its own freshness, countdown and translated status in
   now += 60000
   await api.act(async () => clock.forEach((tick) => tick()))
   assert.match(panels[1].textContent, /Stale data/)
-  assert.match(panels[0].textContent, /Expired by cookie expiry/)
+  assert.match(panels[0].textContent, /Session expired by cookie expiry/)
   await api.act(async () => root.unmount())
 })
 
