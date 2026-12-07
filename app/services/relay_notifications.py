@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import ContractRelayConnection, OutboxEvent, User
 from ..relay_models import RelayNode
-from .relay_state import FRESHNESS, iso, utc
+from .relay_state import COMMUNITY_EXPIRY_WARNING, FRESHNESS, community_view, iso, utc
 
 
 EVENT_TYPE = "contract_relay.operator_notification"
@@ -22,6 +22,12 @@ QUOTA_SIGNALS = {
     "metadata": ("last_metadata_quota_signal_at", "Ingest сообщил об ограничении запросов метаданных"),
 }
 QUOTA_NAMES = {"history": "истории матчей", "metadata": "метаданных"}
+COMMUNITY_RENEWAL_ALERTS = {
+    "failed": ("renewal_failed", "не удалось обновить cookie"),
+    "refresh_expired": ("refresh_token_unusable", "срок refresh token истёк"),
+    "refresh_rejected": ("refresh_token_unusable", "Steam отклонил refresh token"),
+    "reauthorization_required": ("manual_authorization_required", "требуется ручная авторизация"),
+}
 
 
 def enabled() -> bool:
@@ -76,7 +82,70 @@ def _queue(
     )
 
 
+def _collect_community(db: Session, node: RelayNode, now: datetime) -> None:
+    view = community_view(node, now, enabled=True)
+    if view is None or view["status"] == "stale":
+        return
+    record = node.steam_community
+    cycle = str(record["cycle"] or "unconfigured")
+    status = view["status"]
+    occurred = _observed_timestamp(view["observed_at"])
+    last_confirmed = _observed_timestamp(view.get("last_confirmed_at"))
+    mode = "ручной" if view["renewal_mode"] == "manual" else "автоматический"
+    details = [
+        f"Узел — {node.id}",
+        f"Режим обновления — {mode}",
+        f"Последняя успешная проверка — {iso(last_confirmed) or 'неизвестно'}",
+    ]
+    if status == "expired":
+        kind = "expired"
+        message = "истёк срок авторизации по данным cookie" if view["expiry_inferred"] else "авторизация истекла"
+        if view["expiry_inferred"]:
+            occurred = datetime.fromtimestamp(view["expires_at"], tz=now.tzinfo)
+    elif status == "rejected":
+        kind, message = "rejected", "Steam отклонил авторизацию"
+        occurred = _observed_timestamp(view["relationship_checked_at"])
+    elif status in ("invalid", "missing"):
+        kind, message = "manual_authorization_required", "требуется действующая Community cookie"
+    elif view.get("renewal_status") in COMMUNITY_RENEWAL_ALERTS:
+        kind, message = COMMUNITY_RENEWAL_ALERTS[view["renewal_status"]]
+        occurred = _observed_timestamp(view.get("last_renewal_attempt_at")) or occurred
+    else:
+        recovered_at = _observed_timestamp(record.get("recovered_at"))
+        if view["relationship_check"] == "confirmed" and _recent(recovered_at, now, FRESHNESS):
+            _queue(
+                db, kind="steam_community_restored", key=cycle, node=node, now=now, observed_at=recovered_at,
+                message=f"Steam Community на {node.id} снова подтвердил доступ к списку друзей.",
+            )
+
+        expiry = view.get("expires_at")
+        if expiry is None:
+            return
+        remaining = expiry - now.timestamp()
+        if remaining <= 3600:
+            hours = 1
+        elif remaining <= 6 * 3600:
+            hours = 6
+        elif (remaining <= COMMUNITY_EXPIRY_WARNING.total_seconds()
+              and expiry - datetime.fromisoformat(record["first_seen_at"]).timestamp()
+              > COMMUNITY_EXPIRY_WARNING.total_seconds()):
+            hours = 24
+        else:
+            return
+        kind, message = f"expiring_{hours}h", f"до истечения авторизации осталось не более {hours} ч"
+        details.append(f"Срок действия — {iso(datetime.fromtimestamp(expiry, tz=now.tzinfo))}")
+    if view["requires_manual_authorization"]:
+        details.append("Обновите авторизацию на MCG вручную.")
+    else:
+        details.append("Проверьте состояние Relay в админке.")
+    _queue(
+        db, kind=f"steam_community_{kind}", key=cycle, node=node, now=now, observed_at=occurred,
+        message="\n".join([f"Steam Community — {message}.", *details]),
+    )
+
+
 def _collect_node(db: Session, node: RelayNode, now: datetime) -> str:
+    _collect_community(db, node, now)
     heartbeat_at = utc(node.last_heartbeat_at) if node.last_heartbeat_at else None
     if heartbeat_at is None:
         return "нет heartbeat"

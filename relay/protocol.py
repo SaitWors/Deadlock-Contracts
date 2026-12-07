@@ -179,6 +179,35 @@ def ingest_snapshot(payload: dict) -> dict:
     return result
 
 
+def community_snapshot(payload: dict) -> dict:
+    """Whitelist the manager's local Community observation before sending it."""
+    credential = payload.get("credential")
+    relationship = payload.get("relationship_check")
+    if credential not in ("valid", "expiring", "expired", "missing", "invalid", "unavailable"):
+        raise ValueError("invalid Community credential state")
+    if relationship not in ("confirmed", "rejected", "unavailable", "unchecked"):
+        raise ValueError("invalid Community relationship state")
+    # A previous release may have left a snapshot without an exact check timestamp.
+    if "relationship_checked_at" not in payload:
+        relationship = "unchecked"
+    result = {
+        "credential": credential, "relationship_check": relationship, "renewal_mode": "manual",
+        "observed_at": utc(payload.get("observed_at")).isoformat(),
+    }
+    if credential in ("valid", "expiring", "expired"):
+        expiry = payload.get("expires_at")
+        if type(expiry) is not int or not 1 <= expiry <= 253402300799:
+            raise ValueError("invalid Community expiry")
+        result["expires_at"] = expiry
+    if credential == "invalid" and payload.get("reason") in ("account_mismatch", "invalid_format", "invalid_audience"):
+        result["reason"] = payload["reason"]
+    if relationship != "unchecked":
+        result["relationship_checked_at"] = utc(payload["relationship_checked_at"]).isoformat()
+    if "last_confirmed_at" in payload:
+        result["last_confirmed_at"] = utc(payload["last_confirmed_at"]).isoformat()
+    return result
+
+
 class RequestFailed(Exception):
     def __init__(self, status: int | None = None, retry_after: float = 0):
         self.status = status
