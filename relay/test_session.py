@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import quote
 
 from relay import session
+from relay.protocol import RequestFailed
 from relay.steam_friends import SteamSession
 
 
@@ -60,19 +61,22 @@ class SteamSessionTest(unittest.TestCase):
             self.assertEqual(self.steam.credential_status(NOW), {"credential": "unavailable"})
 
         expiry = int((NOW + timedelta(days=2)).timestamp())
-        for candidate in (
-            "invalid",
-            cookie(expiry, account=OTHER_ACCOUNT),
-            cookie(expiry, subject=OTHER_ACCOUNT),
-            cookie(expiry, audience=["client"]),
-            cookie(expiry, audience="web"),
-            cookie(True),
-            cookie(str(expiry)),
-            "x" * 8193,
+        for candidate, reason in (
+            ("invalid", "invalid_format"),
+            (cookie(expiry, account=OTHER_ACCOUNT), "account_mismatch"),
+            (cookie(expiry, subject=OTHER_ACCOUNT), "account_mismatch"),
+            (cookie(expiry, audience=["client"]), "invalid_audience"),
+            (cookie(expiry, audience=["web:store"]), "invalid_audience"),
+            (cookie(expiry, audience=["web", "web:store"]), "invalid_audience"),
+            (cookie(expiry, audience=["web", "derive"]), "invalid_audience"),
+            (cookie(expiry, audience="web"), "invalid_format"),
+            (cookie(True), "invalid_format"),
+            (cookie(str(expiry)), "invalid_format"),
+            ("x" * 8193, "invalid_format"),
         ):
-            with self.subTest(candidate_type=type(candidate)):
+            with self.subTest(reason=reason):
                 self.path.write_text(candidate, encoding="ascii")
-                self.assertEqual(self.steam.credential_status(NOW), {"credential": "invalid"})
+                self.assertEqual(self.steam.credential_status(NOW), {"credential": "invalid", "reason": reason})
 
     def test_manual_install_rejects_bad_replacements_without_touching_current_credential(self):
         expiry = int((NOW + timedelta(days=2)).timestamp())
@@ -155,3 +159,139 @@ class SteamSessionTest(unittest.TestCase):
         install.assert_not_called()
         self.assertEqual(output.getvalue(), "")
         self.assertNotIn(TOKEN_MARKER, errors.getvalue())
+
+
+class CredentialRenewalTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "steam-login-secure"
+        self.now = int(NOW.timestamp())
+        self.existing = cookie(self.now + 3600)
+        self.path.write_text(self.existing, encoding="ascii")
+        self.enterContext(patch.object(session, "datetime", wraps=datetime)).now.return_value = NOW
+        self.enterContext(patch.object(session.time, "time", return_value=self.now))
+        self.sleep = self.enterContext(patch.object(session.time, "sleep"))
+
+    def refresh_token(self, expires_at=None, *, subject=ACCOUNT, audiences=("web", "derive")):
+        expiry = self.now + 3600 if expires_at is None else expires_at
+        return cookie(expiry, subject=subject, audience=audiences).partition("||")[2]
+
+    def test_installs_only_community_cookie_without_accessing_ingest_or_quota_files(self):
+        state_files = {
+            self.path.with_name("participants.json"): b"participants",
+            self.path.with_name("queue.json"): b"queue",
+            self.path.with_name("status.json"): b'{"container_status":"running","history":{"used":2,"limit":20}}',
+        }
+        for path, content in state_files.items():
+            path.write_bytes(content)
+        state_before = {path: path.stat().st_mtime_ns for path in state_files}
+
+        expiry = self.now + 86401
+        candidate = cookie(expiry, audience=["web:community"])
+        refresh_token = self.refresh_token()
+        provider = Mock(return_value=(".steamcommunity.com", candidate))
+        with patch("subprocess.Popen") as process:
+            report = session.renew_credential(self.path, ACCOUNT, refresh_token, provider)
+
+        self.assertEqual(report, {"renewal": "installed", "credential": "valid", "expires_at": expiry})
+        self.assertEqual(self.path.read_text(encoding="ascii"), candidate)
+        self.assertEqual({path: path.read_bytes() for path in state_files}, state_files)
+        self.assertEqual({path: path.stat().st_mtime_ns for path in state_files}, state_before)
+        process.assert_not_called()
+        provider.assert_called_once_with(refresh_token)
+        self.sleep.assert_not_called()
+
+    def test_invalid_refresh_token_is_rejected_before_provider(self):
+        provider = Mock()
+        for token, status, reason in (
+            ("malformed", "rejected", "invalid_format"),
+            (self.refresh_token(subject=OTHER_ACCOUNT), "rejected", "account_mismatch"),
+            (self.refresh_token(audiences=["client", "derive"]), "rejected", "invalid_audience"),
+            (self.refresh_token(audiences=["web"]), "rejected", "invalid_audience"),
+            (self.refresh_token(self.now), "reauthorization_required", "expired"),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(session.renew_credential(self.path, ACCOUNT, token, provider), {
+                    "renewal": status, "reason": reason,
+                })
+        provider.assert_not_called()
+        self.assertEqual(self.path.read_text(encoding="ascii"), self.existing)
+
+    def test_rejects_bad_provider_cookie_without_changing_previous_file(self):
+        expiry = self.now + 7200
+        for domain, candidate, diagnostic in (
+            ("store.steampowered.com", cookie(expiry), ("reason", "invalid_domain")),
+            ("", cookie(expiry), ("reason", "invalid_domain")),
+            ("steamcommunity.com", cookie(expiry, account=OTHER_ACCOUNT), ("reason", "account_mismatch")),
+            ("steamcommunity.com", cookie(expiry, audience=["web:store"]), ("reason", "invalid_audience")),
+            ("steamcommunity.com", cookie(self.now), ("credential", "expired")),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                provider = Mock(return_value=(domain, candidate))
+                report = session.renew_credential(self.path, ACCOUNT, self.refresh_token(), provider)
+                self.assertEqual(report["renewal"], "rejected")
+                self.assertEqual(report[diagnostic[0]], diagnostic[1])
+                self.assertEqual(self.path.read_text(encoding="ascii"), self.existing)
+                provider.assert_called_once()
+
+    def test_provider_rejection_and_exceptions_do_not_expose_secrets(self):
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            denied = Mock(side_effect=RequestFailed(403))
+            rejection = session.renew_credential(self.path, ACCOUNT, self.refresh_token(), denied)
+            failure = Mock(side_effect=RuntimeError(TOKEN_MARKER))
+            unexpected = session.renew_credential(self.path, ACCOUNT, self.refresh_token(), failure)
+        self.assertEqual(rejection, {"renewal": "reauthorization_required", "reason": "refresh_token_rejected"})
+        self.assertEqual(unexpected, {"renewal": "provider_failed"})
+        self.assertEqual(output.getvalue() + errors.getvalue(), "")
+        denied.assert_called_once()
+        failure.assert_called_once()
+        self.sleep.assert_not_called()
+        self.assertEqual(self.path.read_text(encoding="ascii"), self.existing)
+
+    def test_transient_failures_are_bounded_and_respect_retry_after(self):
+        provider = Mock(side_effect=[TimeoutError(), RequestFailed(429, 5), RequestFailed(503)])
+        report = session.renew_credential(self.path, ACCOUNT, self.refresh_token(), provider)
+        self.assertEqual(report, {"renewal": "provider_unavailable"})
+        self.assertEqual(provider.call_count, 3)
+        self.assertEqual([call.args for call in self.sleep.call_args_list], [(1,), (5,)])
+        self.assertEqual(self.path.read_text(encoding="ascii"), self.existing)
+
+    def test_does_not_retry_before_a_long_retry_after(self):
+        provider = Mock(side_effect=RequestFailed(429, 60))
+        report = session.renew_credential(self.path, ACCOUNT, self.refresh_token(), provider)
+        self.assertEqual(report, {"renewal": "provider_unavailable", "retry_after_seconds": 60})
+        provider.assert_called_once()
+        self.sleep.assert_not_called()
+        self.assertEqual(self.path.read_text(encoding="ascii"), self.existing)
+
+    def test_expiry_during_retry_requires_manual_authorization(self):
+        token = self.refresh_token(self.now + 1)
+        provider = Mock(side_effect=RequestFailed(503))
+        with patch.object(session.time, "time", side_effect=[self.now, self.now + 1]):
+            report = session.renew_credential(self.path, ACCOUNT, token, provider)
+        self.assertEqual(report, {"renewal": "reauthorization_required", "reason": "expired"})
+        provider.assert_called_once()
+        self.sleep.assert_called_once_with(1)
+        self.assertEqual(self.path.read_text(encoding="ascii"), self.existing)
+
+    def test_atomic_install_failure_preserves_previous_cookie(self):
+        provider = Mock(return_value=("steamcommunity.com", cookie(self.now + 7200)))
+        with patch.object(session.os, "replace", side_effect=OSError(TOKEN_MARKER)):
+            report = session.renew_credential(self.path, ACCOUNT, self.refresh_token(), provider)
+        self.assertEqual(report, {"renewal": "install_failed"})
+        self.assertEqual(self.path.read_text(encoding="ascii"), self.existing)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_cli_does_not_enable_renewal(self):
+        output = io.StringIO()
+        with (
+            patch.object(session.sys, "argv", ["relay.session", "renew", "--steam-id64", ACCOUNT]),
+            patch.object(session, "renew_credential") as renew,
+            redirect_stderr(output),
+            self.assertRaises(SystemExit) as result,
+        ):
+            session.main()
+        self.assertEqual(result.exception.code, 2)
+        renew.assert_not_called()

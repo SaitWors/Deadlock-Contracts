@@ -96,13 +96,16 @@ class SteamRelationships:
 
 
 class SteamCredentialFailure(RequestFailed):
-    def __init__(self, credential: str, expires_at: int | None = None):
+    def __init__(self, credential: str, expires_at: int | None = None, *, reason: str | None = None):
         super().__init__(401)
         self.credential = credential
         self.expires_at = expires_at
+        self.reason = reason
 
     def metadata(self) -> dict:
         result = {"credential": self.credential}
+        if self.reason is not None:
+            result["reason"] = self.reason
         if self.expires_at is not None:
             result["expires_at"] = self.expires_at
         return result
@@ -114,31 +117,46 @@ class SteamCommunityFailure(RequestFailed):
         return "rejected" if self.status in (401, 403) else "unavailable"
 
 
+def steam_token_claims(token: str) -> tuple[str, set[str], int]:
+    """Decode bounded JWT claims without authenticating the token."""
+    try:
+        if len(token) > MAX_COOKIE_BYTES or not JWT.fullmatch(token):
+            raise ValueError
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        subject = steam_id64(claims["sub"])
+        audiences = claims["aud"]
+        expiry = claims["exp"]
+        if not isinstance(audiences, list) or not all(isinstance(audience, str) for audience in audiences):
+            raise ValueError
+        if type(expiry) is not int or not 0 < expiry <= 253402300799:
+            raise ValueError
+        return subject, set(audiences), expiry
+    except (KeyError, TypeError, ValueError, RecursionError):
+        raise ValueError("invalid Steam token format") from None
+
+
 def parse_community_credential(candidate: str, expected_account: str, now: float) -> tuple[str, int]:
     """Inspect unverified JWT claims. Only a Steam response can confirm access."""
     try:
         if len(candidate) > MAX_COOKIE_BYTES or not candidate.isascii():
-            raise ValueError("invalid Steam session credential")
+            raise ValueError
         account, separator, token = unquote(candidate.strip()).partition("||")
         if not separator and not account:
             raise SteamCredentialFailure("missing")
-        if account != expected_account or not separator or not JWT.fullmatch(token):
-            raise ValueError("invalid Steam session credential")
-        payload = token.split(".")[1]
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        audiences = claims["aud"]
-        if claims["sub"] != account or not isinstance(audiences, list) or not (
-            "web" in audiences or "web:community" in audiences
-        ):
-            raise ValueError("expected web access for the Relay account")
-        expiry = claims["exp"]
-        if type(expiry) is not int or not 0 < expiry <= 253402300799:
-            raise ValueError("invalid Steam session expiry")
-        if expiry <= now:
-            raise SteamCredentialFailure("expired", expiry)
-        return token, expiry
-    except (KeyError, TypeError, ValueError, RecursionError):
-        raise SteamCredentialFailure("invalid") from None
+        if not separator:
+            raise ValueError
+        steam_id64(account)
+        subject, audiences, expiry = steam_token_claims(token)
+    except ValueError:
+        raise SteamCredentialFailure("invalid", reason="invalid_format") from None
+    if account != expected_account or subject != expected_account:
+        raise SteamCredentialFailure("invalid", reason="account_mismatch")
+    if audiences & {"web:store", "derive"} or not audiences & {"web", "web:community"}:
+        raise SteamCredentialFailure("invalid", reason="invalid_audience")
+    if expiry <= now:
+        raise SteamCredentialFailure("expired", expiry)
+    return token, expiry
 
 
 def credential_metadata(expires_at: int, now: float) -> dict:
@@ -165,7 +183,7 @@ class SteamSession:
         except OSError:
             raise SteamCredentialFailure("unavailable") from None
         except ValueError:
-            raise SteamCredentialFailure("invalid") from None
+            raise SteamCredentialFailure("invalid", reason="invalid_format") from None
         return parse_community_credential(candidate, self.account, time.time() if now is None else now)
 
     def credential_status(self, now: datetime) -> dict:

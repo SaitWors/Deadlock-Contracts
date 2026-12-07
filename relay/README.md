@@ -318,7 +318,7 @@ sudo systemctl restart contract-relay-manager.service
 
 ## Срок веб-сессии Steam и ручное восстановление
 
-Менеджер сохраняет результат последней попытки в `/var/lib/contract-relay-manager/steam-session.json`. `observed_at` указывает время проверки, а `expires_at` содержит срок из cookie в секундах Unix. Состояние `expiring` появляется за 24 часа. `missing`, `invalid`, `unavailable` и `expired` описывают локальный файл. Поле `relationship_check` отдельно показывает результат запроса к Steam Community. `confirmed` означает, что получен полный список. Steam HTTP 401 и 403 отмечаются как `rejected`. При сетевой ошибке, ограничении частоты или неполном ответе результат будет `unavailable`. При проверке файла учитываются заявленные в cookie аккаунт, тип доступа и срок. Доступ подтверждает сам Steam Community.
+Менеджер сохраняет результат последней попытки в `/var/lib/contract-relay-manager/steam-session.json`. `observed_at` указывает время проверки, а `expires_at` содержит срок из cookie в секундах Unix. Состояние `expiring` появляется за 24 часа. `missing`, `invalid`, `unavailable` и `expired` описывают локальный файл. При `invalid` поле `reason` уточняет причину: `account_mismatch`, `invalid_format` или `invalid_audience`. Поле `relationship_check` отдельно показывает результат запроса к Steam Community. `confirmed` означает, что получен полный список. Steam HTTP 401 и 403 отмечаются как `rejected`. При сетевой ошибке, ограничении частоты или неполном ответе результат будет `unavailable`. При проверке файла учитываются заявленные в cookie аккаунт, тип доступа и срок. Доступ подтверждает сам Steam Community.
 
 Установленный `steamLoginSecure` даёт доступ к Steam Community. Подтверждённого способа автономно продлить сессию из этой cookie нет. Для выпуска новой cookie с помощью сторонней библиотеки нужен отдельный действующий WebBrowser refresh token. Ingest использует сохранённый SteamClient refresh token в собственном томе. Ручное обновление браузерной cookie не требует входа в клиент Steam, перезапуска Ingest или изменения тома. [Авторизация Ingest](https://github.com/deadlock-api/deadlock-api-ingest/blob/d8d51587253c25e09368010d959e7618e0f7a345/src/gc/auth.rs) · [WebBrowser refresh token](https://github.com/DoctorMcKay/node-steam-session#getwebcookies)
 
@@ -337,6 +337,18 @@ sudo systemctl restart contract-relay-manager.service
    sudo cat /var/lib/contract-relay-manager/steam-session.json
    ```
 
+Для отката установки повторите `relay.session install` с прежней cookie, если она ещё действует, и перезапустите только менеджер. Если прежней действующей cookie нет, получите новую вручную по шагам выше. При ошибке проверки перезапуск не нужен.
+
 Для проверки уже сохранённого credential офлайн используйте `relay.session check --steam-id64 '<SteamID64 Relay>'` с тем же вызовом Python. Пока браузерный доступ восстанавливается, оператор может [вручную сверять дружбу](#ручная-проверка-дружбы). Для этого запустите менеджер без флагов автоматического подключения и путей коллектора и очереди. Ручная проверка обновляет запись о дружбе на сайте. Планировщик продолжит сбор после восстановления автоматического режима и появления свежего подтверждённого допуска.
 
 Проверки без подключения к Steam или сайту можно запустить из корня репозитория командой `python3 -m unittest discover -s relay -p 'test_*.py'`.
+
+### Условия для автоматического обновления
+
+Автоматическое обновление cookie выключено. В этой версии нет подключённого провайдера Steam, команды входа или таймера обновления. Проверки с синтетическим провайдером выполняются только в unit-тестах. До согласования с Valve используйте ручную установку. [Steam Subscriber Agreement, раздел 4.C](https://store.steampowered.com/subscriber_agreement/#4)
+
+После согласования оператору понадобится отдельный WebBrowser refresh token, полученный при интерактивном входе с подтверждением Steam Guard. Хранить его можно только на MCG в закрытом каталоге root (каталог `0700`, файл `0600`). Пароль, секрет Steam Guard и одноразовые коды хранить не нужно. `getWebCookies()` документирует выпуск веб-cookie из действующего refresh token. Продление самого WebBrowser refresh token через `renewRefreshToken()` ограничено. При его истечении или отказе Steam нужна повторная ручная авторизация. [Документация steam-session](https://github.com/DoctorMcKay/node-steam-session#getwebcookies)
+
+Перед подключением таймера вручную проверьте на MCG согласованный провайдер и выделенный аккаунт. Провайдер должен вернуть cookie `steamLoginSecure` для домена `steamcommunity.com`. Через `relay.session check --steam-id64 '<SteamID64 Relay>' --credential-file '<приватный файл кандидата>'` проверьте аккаунт и срок офлайн. Для проверки Steam установите cookie командой выше, перезапустите только менеджер и дождитесь `relationship_check: confirmed`. При включённых путях коллектора и планировщика проверьте восстановление `participants.json` и `queue.json`, время запуска Ingest и счётчики квот. Повторите проверку с отказом провайдера на синтетических данных. Действующая cookie должна сохраниться.
+
+Включение таймера возможно отдельным изменением после этих проверок. Текущая конфигурация остаётся в ручном режиме. Если при будущей проверке потребуется остановить обновление, отключите таймер и вернитесь к ручной установке. Действующий файл credential менять для отключения не требуется.
