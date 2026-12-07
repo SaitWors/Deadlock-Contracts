@@ -81,7 +81,7 @@ docker compose --env-file .env.production -f compose.prod.yaml exec -T web \
 
 Доступ к служебным маршрутам ограничен обменом Relay. Роли сайта, ручная админка, проверка контрактов и начисления используют существующий доступ и маршруты. [OWASP REST Security](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html) · [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
 
-Операционные сообщения в закрытый чат Telegram подключаются отдельно по [инструкции n8n](contract-relay-notifications.md).
+Операционные сообщения в закрытый чат Telegram подключаются отдельно по [инструкции Telegram](contract-relay-notifications.md).
 
 ## Показатели в админке
 

@@ -68,8 +68,8 @@ class Settings:
     relay_enabled: bool = _bool("CONTRACT_RELAY_ENABLED")
     relay_auto_enrollment_enabled: bool = _bool("CONTRACT_RELAY_AUTO_ENROLLMENT_ENABLED")
     relay_notifications_enabled: bool = _bool("CONTRACT_RELAY_NOTIFICATIONS_ENABLED")
-    relay_n8n_webhook_url: str = os.getenv("CONTRACT_RELAY_N8N_WEBHOOK_URL", "").strip()
-    relay_n8n_webhook_secret: str = _secret("CONTRACT_RELAY_N8N_WEBHOOK_SECRET")
+    relay_telegram_chat_id: str = os.getenv("CONTRACT_RELAY_TELEGRAM_CHAT_ID", "").strip()
+    relay_telegram_thread_id: int = int(os.getenv("CONTRACT_RELAY_TELEGRAM_THREAD_ID", "0"))
     docs_enabled: bool = _bool("DOCS_ENABLED", True)
 
     allow_demo_auth: bool = _bool("ALLOW_DEMO_AUTH", False)
@@ -248,19 +248,12 @@ class Settings:
             raise RuntimeError("APP_BASE_URL must be an origin such as https://example.com")
 
         if self.relay_enabled and self.relay_notifications_enabled and self.service_role == "worker":
-            try:
-                webhook = urlparse(self.relay_n8n_webhook_url)
-                if (
-                    webhook.scheme != "https" or not webhook.hostname or webhook.path in ("", "/")
-                    or webhook.username is not None or webhook.password is not None
-                    or webhook.params or webhook.query or webhook.fragment or webhook.port == 0
-                    or any(char.isspace() or char == "\\" for char in self.relay_n8n_webhook_url)
-                ):
-                    raise ValueError("Expected an HTTPS webhook path")
-            except ValueError as exc:
-                raise RuntimeError("CONTRACT_RELAY_N8N_WEBHOOK_URL must be an HTTPS webhook URL") from exc
-            if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", self.relay_n8n_webhook_secret):
-                raise RuntimeError("CONTRACT_RELAY_N8N_WEBHOOK_SECRET must contain 32-256 safe ASCII characters")
+            if not re.fullmatch(r"\d{5,20}:[A-Za-z0-9_-]{20,100}", self.telegram_bot_token):
+                raise RuntimeError("TELEGRAM_BOT_TOKEN is invalid or missing for Relay notifications")
+            if not re.fullmatch(r"-?[1-9]\d{0,15}", self.relay_telegram_chat_id):
+                raise RuntimeError("CONTRACT_RELAY_TELEGRAM_CHAT_ID must be a nonzero numeric chat id")
+            if not 0 <= self.relay_telegram_thread_id <= 2_147_483_647:
+                raise RuntimeError("CONTRACT_RELAY_TELEGRAM_THREAD_ID must be 0 or a positive thread id")
 
         if self.indexnow_key and not re.fullmatch(r"[A-Za-z0-9-]{8,128}", self.indexnow_key):
             raise RuntimeError("INDEXNOW_KEY must contain 8–128 ASCII letters, digits or hyphens")
