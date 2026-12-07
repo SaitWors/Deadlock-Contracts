@@ -33,6 +33,28 @@ type IngestObservation = {
   scheduler?: SchedulerObservation
 }
 
+type CommunityCredential = "valid" | "expiring" | "expired" | "invalid" | "missing" | "unavailable"
+type CommunityStatus = CommunityCredential | "rejected" | "stale" | "disabled" | "unknown"
+
+type CommunitySession = {
+  status: CommunityStatus
+  observed_at: string
+  expires_at?: number
+  relationship_check: "confirmed" | "rejected" | "unavailable" | "unchecked" | "unknown"
+  relationship_checked_at?: string
+  last_confirmed_at?: string
+  fresh_until: string | null
+  relationship_fresh_until: string | null
+  reason?: "account_mismatch" | "invalid_format" | "invalid_audience"
+  renewal_mode: "manual" | "automatic"
+  renewal_status?: "failed" | "refresh_expired" | "refresh_rejected" | "reauthorization_required"
+  last_renewal_attempt_at?: string
+  last_renewal_success_at?: string
+  next_renewal_at?: string
+  requires_manual_authorization: boolean
+  expiry_inferred: boolean
+}
+
 type RelayNode = {
   id: string
   enabled: boolean
@@ -46,6 +68,7 @@ type RelayNode = {
   ingest_status?: "fresh" | "stale" | "unknown"
   scheduler_freshness?: "fresh" | "stale" | "unknown"
   ingest: IngestObservation | null
+  steam_community?: CommunitySession | null
   history: Array<{
     observed_at: string
     received_at: string
@@ -104,6 +127,168 @@ function ObservationTime({
   if (Number.isNaN(parsed.getTime())) return unknown
   const format = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" })
   return <time dateTime={value}>{format.format(parsed)}</time>
+}
+
+function CommunityPanel({
+  session,
+  disabled,
+  language,
+  copy,
+}: {
+  session?: CommunitySession | null
+  disabled: boolean
+  language: Language
+  copy: Copy
+}) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!session || disabled) return
+    const clock = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(clock)
+  }, [session, disabled])
+
+  const unknown = copy("Неизвестно", "Unknown")
+  const fresh = Date.parse(session?.fresh_until ?? "") >= now
+  const checked = fresh && Date.parse(session?.relationship_fresh_until ?? "") >= now
+  const end = session?.expires_at == null ? null : new Date(session.expires_at * 1000)
+  const remaining = end === null ? null : Math.max(0, Math.ceil((end.getTime() - now) / 1000))
+  const expired = remaining === 0 || session?.status === "expired"
+  const relationship = checked
+    ? session?.relationship_check
+    : fresh && session?.relationship_check === "unchecked"
+      ? "unchecked"
+      : "unknown"
+  let status: CommunityStatus = session?.status ?? "unknown"
+  if (disabled) status = "disabled"
+  else if (expired) status = "expired"
+  else if (session && !fresh) status = "stale"
+  else if (status === "valid" || status === "expiring" || (status === "rejected" && !checked))
+    status = remaining !== null && remaining <= 86400 ? "expiring" : "valid"
+
+  const labels = {
+    valid: copy("Действительна", "Valid"),
+    expiring: copy("Скоро истечёт", "Expiring soon"),
+    expired: copy("Истекла", "Expired"),
+    invalid: copy("Неверная cookie", "Invalid cookie"),
+    missing: copy("Cookie отсутствует", "Cookie missing"),
+    unavailable: copy("Недоступна", "Unavailable"),
+    rejected: copy("Отклонена Steam", "Rejected by Steam"),
+    stale: copy("Данные устарели", "Stale data"),
+    disabled: copy("Отключена", "Disabled"),
+    unknown,
+  }
+  const relationships = {
+    confirmed: copy("Подтверждена", "Confirmed"),
+    rejected: copy("Отклонена", "Rejected"),
+    unavailable: copy("Недоступна", "Unavailable"),
+    unchecked: copy("Не выполнена", "Not checked"),
+    unknown,
+  }
+  const reasons = {
+    account_mismatch: copy("Другой Steam-аккаунт", "Different Steam account"),
+    invalid_format: copy("Неверный формат cookie", "Invalid cookie format"),
+    invalid_audience: copy("Cookie для другого сервиса", "Cookie for a different service"),
+    failed: copy("Обновление не удалось", "Renewal failed"),
+    refresh_expired: copy("Refresh token истёк", "Refresh token expired"),
+    refresh_rejected: copy("Refresh token отклонён", "Refresh token rejected"),
+    reauthorization_required: copy("Требуется повторный вход", "Sign-in required"),
+  }
+  const reason = session?.reason ?? session?.renewal_status
+  const action =
+    status === "invalid" ||
+    status === "missing" ||
+    status === "expired" ||
+    status === "rejected" ||
+    (!disabled && fresh && session?.requires_manual_authorization)
+  const inferred =
+    status === "expired" && (session?.status !== "expired" || session.expiry_inferred)
+  const tone =
+    status === "expired" || status === "rejected"
+      ? "error"
+      : status === "stale" || status === "unknown" || status === "disabled"
+        ? "muted"
+        : status === "valid" && relationship === "confirmed" && !action && !session?.renewal_status
+          ? "ok"
+          : "warn"
+  const date = (value?: string | null) => (
+    <ObservationTime value={value} language={language} unknown={unknown} />
+  )
+  const number = new Intl.NumberFormat(language)
+  const duration =
+    remaining === null
+      ? unknown
+      : remaining === 0
+        ? labels.expired
+        : remaining >= 3600
+          ? copy(
+              `${number.format(Math.floor(remaining / 3600))} ч ${number.format(Math.floor((remaining % 3600) / 60))} мин`,
+              `${number.format(Math.floor(remaining / 3600))} h ${number.format(Math.floor((remaining % 3600) / 60))} m`,
+            )
+          : copy(
+              `${number.format(Math.floor(remaining / 60))} мин ${number.format(remaining % 60)} с`,
+              `${number.format(Math.floor(remaining / 60))} m ${number.format(remaining % 60)} s`,
+            )
+  const rows = [
+    [
+      copy("Авторизация", "Authorization"),
+      <strong data-tone={tone}>
+        {labels[status]}
+        {inferred && copy(" по сроку cookie", " by cookie expiry")}
+      </strong>,
+    ],
+    ...(session && !disabled
+      ? [
+          [copy("Проверка дружбы", "Friendship check"), relationships[relationship ?? "unknown"]],
+          [copy("Отчёт авторизации", "Session observed at"), date(session.observed_at)],
+          [copy("Проверена в", "Checked at"), date(session.relationship_checked_at)],
+          [copy("Последнее подтверждение", "Last confirmed"), date(session.last_confirmed_at)],
+          [
+            copy("Режим обновления", "Renewal mode"),
+            session.renewal_mode === "automatic"
+              ? copy("Автоматический", "Automatic")
+              : copy("Ручной", "Manual"),
+          ],
+          [copy("Действует до", "Expires at"), date(end?.toISOString())],
+          [copy("До истечения", "Time remaining"), duration],
+          [
+            copy("Последняя попытка обновления", "Last renewal attempt"),
+            date(session.last_renewal_attempt_at),
+          ],
+          [
+            copy("Успешное обновление", "Last successful renewal"),
+            date(session.last_renewal_success_at),
+          ],
+          [
+            copy("Следующая попытка", "Next attempt"),
+            session.renewal_mode === "manual"
+              ? copy("Не запланирована", "Unscheduled")
+              : date(session.next_renewal_at),
+          ],
+          ...(fresh && reason && Object.hasOwn(reasons, reason)
+            ? [[copy("Причина", "Reason"), reasons[reason]]]
+            : []),
+        ]
+      : []),
+  ] as const
+
+  return (
+    <section className="dc-relay-community" aria-label="Steam Community">
+      <h4>Steam Community</h4>
+      <dl className="dc-relay-facts">
+        {rows.map(([label, value]) => (
+          <div className="dc-admin-kv" key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {action && (
+        <p>
+          {copy("Требуется ручная авторизация на MCG.", "Manual authorization on MCG is required.")}
+        </p>
+      )}
+    </section>
+  )
 }
 
 function NodePanel({
@@ -197,7 +382,7 @@ function NodePanel({
     [copy("Контейнер", "Container"), state(ingest?.container_status)],
     [copy("Журнал GC", "GC log"), state(ingest?.gc_logs)],
     [copy("Последнее событие GC", "Last GC event"), date(ingest?.last_gc_event_at)],
-    [copy("Сессия Steam", "Steam session"), state(ingest?.steam_session)],
+    [copy("Сессия Steam GC", "Steam GC session"), state(ingest?.steam_session)],
     ...(!ingest?.scheduler || ingest.scheduler.mode === "legacy"
       ? ([
           [
@@ -257,6 +442,12 @@ function NodePanel({
           </div>
         ))}
       </dl>
+      <CommunityPanel
+        session={node.steam_community}
+        disabled={node.status === "disabled"}
+        language={language}
+        copy={copy}
+      />
       {ingest?.scheduler && (
         <Suspense>
           <RelayScheduler

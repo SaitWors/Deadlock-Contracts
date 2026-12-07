@@ -63,7 +63,25 @@ sudo journalctl -u contract-relay-manager.service -u contract-relay-publisher.se
 
 `GET /api/internal/relay/v1/health` возвращает состояние только своего узла по существующему Bearer-токену Relay. Ответ не кешируется и не обновляет heartbeat. Проверяются включение интеграции, HTTPS в production, действительность токена и общий лимит запросов узла. Не передавайте этот токен стороннему мониторингу: он также допускает разрешённые записи данного узла.
 
-Ответ HTTP 200 означает доступность Timeweb API и успешную авторизацию, а не исправность Ingest. В JSON разделены `timeweb`, `manager`, `ingest` и `scheduler`. При неизвестном или устаревшем наблюдении текущие состояния Ingest/Scheduler возвращаются как `unknown`, время последнего наблюдения сохраняется. `no_tasks`, `shadow` и исчерпание квоты сами по себе не доказывают неисправность. При ошибке HTTP или сети внешний наблюдатель должен отличать недоступность Timeweb от отсутствия свежего heartbeat MCG. Ответ не содержит идентификаторов участников, задач, истории, токенов или счётчиков квот. Для обзора других узлов используйте существующую авторизованную админку.
+Ответ HTTP 200 означает доступность Timeweb API и успешную авторизацию, а не исправность Ingest. В JSON разделены `timeweb`, `manager`, `ingest` и `scheduler`. При наличии отчёта менеджера добавляется отдельный блок `steam_community`. При неизвестном или устаревшем наблюдении текущие состояния Ingest/Scheduler возвращаются как `unknown`, время последнего наблюдения сохраняется. `no_tasks`, `shadow` и исчерпание квоты сами по себе не доказывают неисправность. При ошибке HTTP или сети внешний наблюдатель должен отличать недоступность Timeweb от отсутствия свежего heartbeat MCG. Ответ не содержит идентификаторов участников, задач, истории, токенов или счётчиков квот. Для обзора других узлов используйте существующую авторизованную админку.
+
+Для проверки Community с локальным ключом узла выполните на MCG следующий запрос. Ключ читается из его защищённого файла.
+
+```bash
+cd /opt/contract-relay-manager/current
+sudo /usr/bin/python3 -E -s -B - <<'PY'
+import json
+from pathlib import Path
+from relay.protocol import RelayClient, RequestFailed
+
+client = RelayClient("https://deadlock-contracts.online", Path("/etc/contract-relay-manager/token"))
+try:
+    result = client.request("/health")
+except RequestFailed as error:
+    raise SystemExit(f"Relay Health API: {error.status or 'transport error'}") from None
+print(json.dumps(result.get("steam_community"), indent=2))
+PY
+```
 
 ## Ручная проверка дружбы
 
@@ -318,7 +336,7 @@ sudo systemctl restart contract-relay-manager.service
 
 ## Срок веб-сессии Steam и ручное восстановление
 
-Менеджер сохраняет результат последней попытки в `/var/lib/contract-relay-manager/steam-session.json`. `observed_at` указывает время проверки, а `expires_at` содержит срок из cookie в секундах Unix. Состояние `expiring` появляется за 24 часа. `missing`, `invalid`, `unavailable` и `expired` описывают локальный файл. При `invalid` поле `reason` уточняет причину: `account_mismatch`, `invalid_format` или `invalid_audience`. Поле `relationship_check` отдельно показывает результат запроса к Steam Community. `confirmed` означает, что получен полный список. Steam HTTP 401 и 403 отмечаются как `rejected`. При сетевой ошибке, ограничении частоты или неполном ответе результат будет `unavailable`. При проверке файла учитываются заявленные в cookie аккаунт, тип доступа и срок. Доступ подтверждает сам Steam Community.
+Менеджер сохраняет результат последней попытки в `/var/lib/contract-relay-manager/steam-session.json`. `observed_at` указывает время чтения статуса cookie. `relationship_checked_at` содержит время ответа Steam, а `last_confirmed_at` сохраняет последнее подтверждение. `expires_at` содержит срок из cookie в секундах Unix. Состояние `expiring` появляется за 24 часа. `missing`, `invalid`, `unavailable` и `expired` описывают локальный файл. При `invalid` поле `reason` содержит код `account_mismatch`, `invalid_format` или `invalid_audience`. Поле `relationship_check` отдельно показывает результат запроса к Steam Community. `confirmed` означает, что получен полный список. Steam HTTP 401 и 403 отмечаются как `rejected`. При сетевой ошибке, ограничении частоты или неполном ответе результат будет `unavailable`. При проверке файла учитываются заявленные в cookie аккаунт, тип доступа и срок. Доступ подтверждает сам Steam Community.
 
 Установленный `steamLoginSecure` даёт доступ к Steam Community. Подтверждённого способа автономно продлить сессию из этой cookie нет. Для выпуска новой cookie с помощью сторонней библиотеки нужен отдельный действующий WebBrowser refresh token. Ingest использует сохранённый SteamClient refresh token в собственном томе. Ручное обновление браузерной cookie не требует входа в клиент Steam, перезапуска Ingest или изменения тома. [Авторизация Ingest](https://github.com/deadlock-api/deadlock-api-ingest/blob/d8d51587253c25e09368010d959e7618e0f7a345/src/gc/auth.rs) · [WebBrowser refresh token](https://github.com/DoctorMcKay/node-steam-session#getwebcookies)
 
@@ -351,4 +369,41 @@ sudo systemctl restart contract-relay-manager.service
 
 Перед подключением таймера вручную проверьте на MCG согласованный провайдер и выделенный аккаунт. Провайдер должен вернуть cookie `steamLoginSecure` для домена `steamcommunity.com`. Через `relay.session check --steam-id64 '<SteamID64 Relay>' --credential-file '<приватный файл кандидата>'` проверьте аккаунт и срок офлайн. Для проверки Steam установите cookie командой выше, перезапустите только менеджер и дождитесь `relationship_check: confirmed`. При включённых путях коллектора и планировщика проверьте восстановление `participants.json` и `queue.json`, время запуска Ingest и счётчики квот. Повторите проверку с отказом провайдера на синтетических данных. Действующая cookie должна сохраниться.
 
-Включение таймера возможно отдельным изменением после этих проверок. Текущая конфигурация остаётся в ручном режиме. Если при будущей проверке потребуется остановить обновление, отключите таймер и вернитесь к ручной установке. Действующий файл credential менять для отключения не требуется.
+В текущем релизе действует ручной режим. Команды первичного входа, включения и отключения таймера появятся вместе с согласованным провайдером.
+
+### Обновление менеджера и мониторинга Community
+
+1. Сначала обновите Timeweb из проверенного коммита `main`. Подготовьте релиз с существующим Compose-проектом и томами по [инструкции Timeweb](../DEPLOYMENT_NOTES.md#contract-relay-scheduler-на-timeweb). Из подготовленного каталога запустите `bash scripts/deploy-current.sh` и проверьте `curl -fsS https://deadlock-contracts.online/api/ready`. Обновление пересобирает сайт и worker. Схема базы для Community telemetry прежняя.
+2. На MCG подготовьте тот же SHA в отдельной копии и проверьте артефакт перед запуском. Выполните в одной оболочке, подставив проверенный SHA.
+
+   ```bash
+   release_sha='<проверенный полный SHA из main>'
+   git -C "$HOME/dc-relay-src" fetch origin main
+   git -C "$HOME/dc-relay-src" merge-base --is-ancestor "$release_sha" origin/main
+   checkout=$(mktemp -d)
+   git -C "$HOME/dc-relay-src" worktree add --detach "$checkout" "$release_sha"
+   cd "$checkout"
+   python3 -m unittest discover -s relay -p 'test_*.py'
+   bash -n relay/deploy.sh
+   sudo systemd-analyze verify --recursive-errors=no relay/systemd/contract-relay-manager.service
+   previous_sha=$(basename "$(readlink -f /opt/contract-relay-manager/current)")
+   sudo bash relay/deploy.sh stage "$release_sha"
+   docker inspect --format '{{.Id}} {{.State.StartedAt}}' contract-relay-ingest
+   ```
+
+3. После успешных проверок активируйте менеджер и издатель. Сравните ID и время запуска Ingest до и после. Сверьте счётчики квот в сводке Scheduler и проверьте состояние восстановления после перезагрузки.
+
+   ```bash
+   sudo bash relay/deploy.sh activate "$release_sha"
+   sudo systemd-analyze verify --recursive-errors=no /etc/systemd/system/contract-relay-manager.service
+   sudo systemctl is-active contract-relay-manager.service contract-relay-publisher.timer
+   sudo systemctl is-enabled contract-relay-recovery.service
+   docker inspect --format '{{.Id}} {{.State.StartedAt}}' contract-relay-ingest
+   sudo ls -l /run/contract-relay-collector/{participants,queue}.json
+   ```
+
+4. Проверьте раздел Steam Community в админке и локальный файл `/var/lib/contract-relay-manager/steam-session.json`. Для сквозной проверки используйте [Health API и порядок диагностики](../docs/development/contract-relay-monitoring.md#сессия-steam-community). Проверка доставки описана в [настройке уведомлений](../docs/contract-relay-notifications.md#проверка-уведомлений-community).
+
+Значение `SetCredential=steam-login-secure:relay-community-unconfigured` служит несекретным fallback для systemd 255. Менеджер определяет его как `missing`, публикует heartbeat и оставляет допуск к сбору закрытым. Существующий drop-in с `LoadCredential=steam-login-secure:/etc/contract-relay-manager/steam-login-secure` имеет приоритет при наличии файла. При отсутствии файла применяется fallback. В режиме `--heartbeat-only` менеджер передаёт состояние узла без Community-сессии. Права каталога `0700` и файла `0600` сохраняются. [systemd 255](https://www.freedesktop.org/software/systemd/man/255/systemd.exec.html#Credentials)
+
+Для возврата менеджера из того же каталога исходников запустите `sudo bash relay/deploy.sh rollback "$previous_sha"`. Для возврата сайта поднимите прошлые `web` и `worker` по [инструкции Timeweb](../DEPLOYMENT_NOTES.md#contract-relay-scheduler-на-timeweb). Если сначала откатывается Timeweb, новый менеджер повторит первый отклонённый heartbeat в прежнем формате и продолжит отправлять этот формат до подтверждения поддержки. Старый менеджер работает с новым Timeweb. Операции отката менеджера используют прежнюю cookie и не требуют пересоздания Ingest.

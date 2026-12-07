@@ -21,3 +21,20 @@ python3 scripts/contract_relay_status.py
 Порог свежести по умолчанию — 90 минут. В изученной версии Ingest между проходами GC ждёт 30 минут после завершения прохода. Если режим запуска отличается, задайте свой порог через `--stale-after-minutes`. [Исходный код GC Ingest](https://github.com/deadlock-api/deadlock-api-ingest/blob/d8d51587253c25e09368010d959e7618e0f7a345/src/gc/mod.rs)
 
 По этим записям нельзя определить текущий остаток квоты, время её восстановления или время появления матча в Deadlock API. Успешная отправка метаданных и проверка контракта происходят на разных этапах. Скрипт запускает только `docker container inspect` и `docker container logs`.
+
+## Сессия Steam Community
+
+Админка Contract Relay показывает браузерную авторизацию менеджера в разделе **Steam Community**. Статус Ingest остаётся в строке **Сессия Steam GC**. Состояние Community приходит через heartbeat менеджера и доступно оператору в админке или по [Health API узла](../../relay/README.md#health-api-без-бота).
+
+На MCG прочитайте безопасное локальное наблюдение и проверьте загруженный unit после активации.
+
+```bash
+sudo cat /var/lib/contract-relay-manager/steam-session.json
+sudo systemd-analyze verify --recursive-errors=no /etc/systemd/system/contract-relay-manager.service
+```
+
+Сравните `observed_at`, `expires_at` и `relationship_check` с блоком `steam_community` ответа Health API. Для запроса используйте команду в инструкции к Health API. Право узла позволяет читать его собственный блок.
+
+Время heartbeat, наблюдения credential и проверки списка друзей оцениваются отдельно. При отсутствии свежих данных дольше пяти минут админка показывает устаревшее или неизвестное состояние. Известный срок cookie продолжает отсчитываться. По его истечении интерфейс показывает расчётное истечение, пока менеджер не подтвердит его локальной проверкой. Свежий отказ Steam отмечается отдельно. При ручном режиме назначенной попытки обновления нет. Время ручной установки cookie неизвестно Timeweb, поэтому проверяйте работу по времени подтверждения дружбы.
+
+В штатном активном режиме свежий `relationship_check: confirmed` подтверждает доступ к Steam Community. Сверьте наличие `participants.json` и `queue.json`, состояние Scheduler, ID контейнера и время его запуска отдельно. [Инструкция MCG](../../relay/README.md#обновление-менеджера-и-мониторинга-community) · [Уведомления](../contract-relay-notifications.md#оповещения-steam-community)

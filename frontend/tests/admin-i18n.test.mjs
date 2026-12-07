@@ -451,6 +451,106 @@ test("the admin console loads its catalog lazily and can recover after a failed 
   await api.act(async () => root.unmount())
 })
 
+test("Steam Community uses its own freshness, countdown and translated status in the Relay admin", async () => {
+  let now = Date.parse(relayObservedAt)
+  const clock = []
+  const base = {
+    status: "expiring",
+    observed_at: relayObservedAt,
+    relationship_check: "confirmed",
+    relationship_checked_at: relayObservedAt,
+    last_confirmed_at: relayObservedAt,
+    fresh_until: new Date(now + 60000).toISOString(),
+    relationship_fresh_until: new Date(now + 60000).toISOString(),
+    renewal_mode: "manual",
+    expires_at: (now + 2000) / 1000,
+    requires_manual_authorization: false,
+    expiry_inferred: false,
+    cookie: "secret-field-must-not-render",
+  }
+  const snapshots = [
+    base,
+    { ...base, status: "valid", expires_at: base.expires_at + 36 * 3600 },
+    { ...base, status: "stale", expires_at: base.expires_at + 3600, fresh_until: null },
+    {
+      ...base,
+      status: "rejected",
+      expires_at: base.expires_at + 3600,
+      relationship_check: "rejected",
+      requires_manual_authorization: true,
+    },
+    null,
+    base,
+    {
+      ...base,
+      status: "invalid",
+      expires_at: null,
+      reason: "invalid_audience",
+      relationship_check: "unchecked",
+    },
+    { ...base, status: "missing", expires_at: null, relationship_check: "unchecked" },
+    { ...base, status: "unavailable", expires_at: null, relationship_check: "unchecked" },
+  ]
+  const nodes = snapshots.map((steam_community, index) => ({
+    ...relayNode,
+    id: `node-${index}`,
+    status: index === 5 ? "disabled" : "online",
+    ingest: { ...relayNode.ingest, steam_session: "active" },
+    steam_community,
+  }))
+  const { w, doc, api } = runtime(async (url) => {
+    if (url === relayEndpoint) return response({ ...relayOverview, nodes })
+    assert.equal(url, `${relayEndpoint}/effectiveness`)
+    return response(emptyEffectiveness)
+  })
+  w.Date.now = () => now
+  w.innerWidth = 390
+  w.setInterval = (callback, delay) => {
+    assert.equal(delay, 1000)
+    clock.push(callback)
+    return clock.length
+  }
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "relayAdmin", {
+      csrf: "csrf",
+      canManage: false,
+      onAuthExpired: () => assert.fail("successful responses must not expire auth"),
+    })
+  })
+
+  const panels = [...doc.querySelectorAll(".dc-relay-community")]
+  assert.equal(panels.length, snapshots.length)
+  assert.deepEqual(
+    panels.map((panel) => panel.querySelector("[data-tone]").dataset.tone),
+    ["warn", "ok", "muted", "error", "muted", "muted", "warn", "warn", "warn"],
+  )
+  assert.match(panels[0].textContent, /Подтверждена.*Ручной.*2 с/)
+  assert.match(panels[6].textContent, /Cookie для другого сервиса/)
+  assert.match(panels[7].textContent, /Cookie отсутствует/)
+  assert.match(panels[8].textContent, /Недоступна/)
+  assert.match(doc.querySelector(".dc-relay-node").textContent, /Сессия Steam GCАктивна/)
+  assert.doesNotMatch(doc.body.textContent, /secret-field-must-not-render/)
+
+  now += 3000
+  await api.act(async () => clock.forEach((tick) => tick()))
+  assert.match(panels[0].textContent, /Истекла по сроку cookie/)
+  assert.match(panels[0].textContent, /Требуется ручная авторизация/)
+  assert.equal(panels[0].querySelector("[data-tone]").dataset.tone, "error")
+  await api.act(async () => doc.getElementById("switch-language").click())
+  assert.match(panels[0].textContent, /Expired by cookie expiry/)
+  assert.match(panels[2].textContent, /Stale data/)
+  assert.match(panels[3].textContent, /Rejected by Steam/)
+  assert.match(panels[4].textContent, /Unknown/)
+  assert.match(panels[5].textContent, /Disabled/)
+
+  now += 60000
+  await api.act(async () => clock.forEach((tick) => tick()))
+  assert.match(panels[1].textContent, /Stale data/)
+  assert.match(panels[0].textContent, /Expired by cookie expiry/)
+  await api.act(async () => root.unmount())
+})
+
 test("Relay operations show independent host freshness and require confirmation and CSRF", async () => {
   const mutations = []
   let nodes = relayOverview.nodes

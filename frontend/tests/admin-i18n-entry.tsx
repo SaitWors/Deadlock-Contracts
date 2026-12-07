@@ -7,6 +7,7 @@ import ReviewDesk from "../src/admin/ReviewDesk"
 import OwnerRewards from "../src/admin/OwnerRewards"
 import { AdminConsole } from "../src/Dashboard"
 import ContractRelay from "../src/ContractRelay"
+import AdminContractRelay from "../src/admin/AdminContractRelay"
 
 export { act }
 
@@ -27,6 +28,7 @@ export function mount(element: HTMLElement, page: string, props: Record<string, 
     console: AdminConsole,
     rewards: OwnerRewards,
     relayProfile: ContractRelay,
+    relayAdmin: AdminContractRelay,
   }[page] as React.ComponentType<Record<string, unknown>>
   const root = createRoot(element)
   root.render(
