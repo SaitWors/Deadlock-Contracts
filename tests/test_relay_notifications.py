@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
-
 import io
 import json
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
+
 import pytest
 from fastapi import Response
 from sqlalchemy import create_engine, select
@@ -330,21 +330,25 @@ def test_unconfirmed_telegram_delivery_is_not_published(db, configured, monkeypa
     assert event.published_at is None and event.attempts == 1
 
 
-def test_relay_network_error_is_redacted_and_zero_thread_is_omitted(db, configured, monkeypatch):
+def test_relay_network_error_is_redacted_and_zero_thread_is_omitted(db, configured, monkeypatch, caplog):
     notifications.collect(db, NOW)
     db.commit()
     monkeypatch.setattr(notifications, "settings", replace(configured, relay_telegram_thread_id=0))
     monkeypatch.setattr(worker, "utcnow", lambda: NOW + timedelta(minutes=5))
+    requests = []
 
     def receive(request, *, timeout):
-        assert "message_thread_id" not in json.loads(request.data)
+        requests.append(request)
         raise URLError(request.full_url)
 
     monkeypatch.setattr(telegram_moderation.urllib.request, "urlopen", receive)
     assert worker.dispatch_outbox(db) is True
     event = _events(db)[0]
     assert event.published_at is None and event.attempts == 1
+    assert len(requests) == 1
+    assert "message_thread_id" not in json.loads(requests[0].data)
     assert configured.telegram_bot_token not in event.last_error
+    assert configured.telegram_bot_token not in caplog.text
 
 
 def test_worker_requires_telegram_token_chat_and_valid_thread(configured):
