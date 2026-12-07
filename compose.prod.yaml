@@ -219,8 +219,8 @@ services:
     environment:
       <<: *app-env
       SERVICE_ROLE: worker
-      CONTRACT_RELAY_N8N_WEBHOOK_URL: ${CONTRACT_RELAY_N8N_WEBHOOK_URL:-}
-      CONTRACT_RELAY_N8N_WEBHOOK_SECRET: ${CONTRACT_RELAY_N8N_WEBHOOK_SECRET:-}
+      CONTRACT_RELAY_TELEGRAM_CHAT_ID: ${CONTRACT_RELAY_TELEGRAM_CHAT_ID:-}
+      CONTRACT_RELAY_TELEGRAM_THREAD_ID: ${CONTRACT_RELAY_TELEGRAM_THREAD_ID:-0}
     secrets: [database_url, session_secret, deadlock_api_key, steam_web_api_key, telegram_bot_token, telegram_webhook_secret, discord_review_webhook_url]
     networks: [data, outbound]
     depends_on:

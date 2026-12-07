@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import io
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError, URLError
 
-import httpx
 import pytest
 from fastapi import Response
 from sqlalchemy import create_engine, select
@@ -15,7 +17,7 @@ from app.contract_relay import opt_in, opt_out
 from app.db import Base
 from app.models import OutboxEvent, User
 from app.relay_models import RelayNode
-from app.services import relay_notifications as notifications
+from app.services import relay_notifications as notifications, telegram_moderation
 from app.services.relay_state import record_community
 
 
@@ -37,11 +39,13 @@ def configured(monkeypatch):
         settings,
         relay_enabled=True,
         relay_notifications_enabled=True,
-        relay_n8n_webhook_url="https://n8n.example.org/webhook/relay-alerts",
-        relay_n8n_webhook_secret="test_" + "x" * 40,
+        telegram_bot_token="123456:" + "x" * 35,
+        relay_telegram_chat_id="-1001234567890",
+        relay_telegram_thread_id=42,
     )
     monkeypatch.setattr(notifications, "settings", result)
     monkeypatch.setattr(worker, "settings", result)
+    monkeypatch.setattr(telegram_moderation, "settings", result)
     return result
 
 
@@ -258,42 +262,121 @@ def test_disabled_feature_keeps_pending_delivery_in_outbox(db, configured, monke
     assert _events(db)[0].published_at is None
 
 
-def test_delivery_marks_only_explicit_n8n_ack_and_reuses_event_id(db, configured, monkeypatch):
+def test_delivery_requires_telegram_ack_and_honors_retry_after(db, configured, monkeypatch):
     notifications.collect(db, NOW)
     db.commit()
-    monkeypatch.setattr(worker, "utcnow", lambda: NOW + timedelta(minutes=5))
+    clock = NOW + timedelta(minutes=5)
+    monkeypatch.setattr(worker, "utcnow", lambda: clock)
     event = _events(db)[0]
     requests = []
-    statuses = iter([200, 204])
 
-    def receive(request):
+    def receive(request, *, timeout):
         requests.append(request)
-        return httpx.Response(next(statuses))
+        if len(requests) == 1:
+            body = json.dumps({
+                "ok": False, "error_code": 429,
+                "description": configured.telegram_bot_token,
+                "parameters": {"retry_after": 600},
+            }).encode()
+            raise HTTPError(request.full_url, 429, "rate limited", {}, io.BytesIO(body))
+        response = io.BytesIO(json.dumps({
+            "ok": True, "result": {"message_id": 123, "chat": {"id": -1001234567890}},
+        }).encode())
+        response.status = 200
+        return response
 
-    client_class = httpx.Client
-    monkeypatch.setattr(
-        notifications.httpx, "Client",
-        lambda **options: client_class(transport=httpx.MockTransport(receive), **options),
-    )
-
+    monkeypatch.setattr(telegram_moderation.urllib.request, "urlopen", receive)
     assert worker.dispatch_outbox(db) is True
     db.refresh(event)
     assert event.attempts == 1 and event.published_at is None
+    assert event.run_after.replace(tzinfo=timezone.utc) >= clock + timedelta(seconds=600)
+    assert configured.telegram_bot_token not in event.last_error
+    assert configured.telegram_bot_token not in str(event.payload)
+
     event.run_after = NOW
     db.commit()
     assert worker.dispatch_outbox(db) is True
     db.refresh(event)
     assert event.published_at is not None
-    assert requests[0].content == requests[1].content
-    assert requests[0].headers["idempotency-key"] == event.id
-    assert requests[0].headers["x-relay-webhook-secret"] == configured.relay_n8n_webhook_secret
-    assert configured.relay_n8n_webhook_secret.encode() not in requests[0].content
+    assert requests[0].data == requests[1].data
+    assert requests[1].full_url == f"https://api.telegram.org/bot{configured.telegram_bot_token}/sendMessage"
+    assert json.loads(requests[1].data) == {
+        "chat_id": configured.relay_telegram_chat_id,
+        "message_thread_id": 42,
+        "text": event.payload["message"],
+        "link_preview_options": {"is_disabled": True},
+        "protect_content": True,
+    }
 
 
-def test_worker_requires_https_webhook_and_separate_secret(configured):
+@pytest.mark.parametrize("reply", [
+    {"ok": False, "description": "test rejected"},
+    {"ok": True, "result": {}},
+    {"ok": True, "result": {"message_id": True}},
+])
+def test_unconfirmed_telegram_delivery_is_not_published(db, configured, monkeypatch, reply):
+    notifications.collect(db, NOW)
+    db.commit()
+    monkeypatch.setattr(worker, "utcnow", lambda: NOW + timedelta(minutes=5))
+
+    def receive(request, *, timeout):
+        response = io.BytesIO(json.dumps(reply).encode())
+        response.status = 200
+        return response
+
+    monkeypatch.setattr(telegram_moderation.urllib.request, "urlopen", receive)
+    assert worker.dispatch_outbox(db) is True
+    event = _events(db)[0]
+    assert event.published_at is None and event.attempts == 1
+
+
+def test_relay_network_error_is_redacted_and_zero_thread_is_omitted(db, configured, monkeypatch, caplog):
+    notifications.collect(db, NOW)
+    db.commit()
+    monkeypatch.setattr(notifications, "settings", replace(configured, relay_telegram_thread_id=0))
+    monkeypatch.setattr(worker, "utcnow", lambda: NOW + timedelta(minutes=5))
+    requests = []
+
+    def receive(request, *, timeout):
+        requests.append(request)
+        raise URLError(request.full_url)
+
+    monkeypatch.setattr(telegram_moderation.urllib.request, "urlopen", receive)
+    assert worker.dispatch_outbox(db) is True
+    event = _events(db)[0]
+    assert event.published_at is None and event.attempts == 1
+    assert len(requests) == 1
+    assert "message_thread_id" not in json.loads(requests[0].data)
+    assert configured.telegram_bot_token not in event.last_error
+    assert configured.telegram_bot_token not in caplog.text
+
+
+def test_worker_requires_telegram_token_chat_and_valid_thread(configured):
     worker_settings = replace(configured, service_role="worker")
     worker_settings.validate()
-    with pytest.raises(RuntimeError, match="CONTRACT_RELAY_N8N_WEBHOOK_URL"):
-        replace(worker_settings, relay_n8n_webhook_url="https://example.org/webhook?q=secret").validate()
-    with pytest.raises(RuntimeError, match="CONTRACT_RELAY_N8N_WEBHOOK_SECRET"):
-        replace(worker_settings, relay_n8n_webhook_secret="short").validate()
+    for field, value, error in (
+        ("telegram_bot_token", "", "TELEGRAM_BOT_TOKEN"),
+        ("relay_telegram_chat_id", "", "CONTRACT_RELAY_TELEGRAM_CHAT_ID"),
+        ("relay_telegram_chat_id", "@public_channel", "CONTRACT_RELAY_TELEGRAM_CHAT_ID"),
+        ("relay_telegram_chat_id", "0", "CONTRACT_RELAY_TELEGRAM_CHAT_ID"),
+        ("relay_telegram_thread_id", -1, "CONTRACT_RELAY_TELEGRAM_THREAD_ID"),
+    ):
+        with pytest.raises(RuntimeError, match=error):
+            replace(worker_settings, **{field: value}).validate()
+    replace(worker_settings, relay_notifications_enabled=False, telegram_bot_token="",
+            relay_telegram_chat_id="").validate()
+
+
+def test_community_repeated_rejection_after_recovery_in_same_cookie(db, configured):
+    node = _node(db, updated_at=NOW)
+    expires = NOW + timedelta(hours=12)
+    for minute, relationship in ((0, "rejected"), (1, "confirmed"), (2, "rejected"), (3, "confirmed")):
+        instant = NOW + timedelta(minutes=minute)
+        _community(db, node, at=instant, expires=expires, relationship=relationship)
+        notifications.collect(db, instant)
+        notifications.collect(db, instant + timedelta(seconds=10))
+        db.commit()
+    assert _community_types(db) == [
+        "steam_community_rejected", "steam_community_restored",
+        "steam_community_rejected", "steam_community_restored",
+    ]

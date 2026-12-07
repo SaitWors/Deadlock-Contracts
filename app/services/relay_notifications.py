@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
 
-import httpx
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -13,6 +12,7 @@ from ..config import settings
 from ..models import ContractRelayConnection, OutboxEvent, User
 from ..relay_models import RelayNode
 from .relay_state import COMMUNITY_EXPIRY_WARNING, FRESHNESS, community_view, iso, utc
+from .telegram_moderation import TelegramDeliveryError, _telegram_api_call
 
 
 EVENT_TYPE = "contract_relay.operator_notification"
@@ -114,7 +114,8 @@ def _collect_community(db: Session, node: RelayNode, now: datetime) -> None:
         recovered_at = _observed_timestamp(record.get("recovered_at"))
         if view["relationship_check"] == "confirmed" and _recent(recovered_at, now, FRESHNESS):
             _queue(
-                db, kind="steam_community_restored", key=cycle, node=node, now=now, observed_at=recovered_at,
+                db, kind="steam_community_restored", key=f"{cycle}/{iso(recovered_at)}",
+                node=node, now=now, observed_at=recovered_at,
                 message=f"Steam Community на {node.id} снова подтвердил доступ к списку друзей.",
             )
 
@@ -138,8 +139,11 @@ def _collect_community(db: Session, node: RelayNode, now: datetime) -> None:
         details.append("Обновите авторизацию на MCG вручную.")
     else:
         details.append("Проверьте состояние Relay в админке.")
+    # Expiry thresholds remain per cookie; failures after a confirmed recovery form a new episode.
+    episode = record.get("recovered_at")
+    key = f"{cycle}/{episode}" if episode and not kind.startswith("expiring_") else cycle
     _queue(
-        db, kind=f"steam_community_{kind}", key=cycle, node=node, now=now, observed_at=occurred,
+        db, kind=f"steam_community_{kind}", key=key, node=node, now=now, observed_at=occurred,
         message="\n".join([f"Steam Community — {message}.", *details]),
     )
 
@@ -227,20 +231,29 @@ def collect(db: Session, now: datetime) -> None:
     _queue(db, kind="daily_summary", message="\n".join(lines), key=day, now=now)
 
 
-class RelayNotificationDeliveryError(RuntimeError):
-    pass
-
-
 def send(event: OutboxEvent) -> None:
-    headers = {
-        "X-Relay-Webhook-Secret": settings.relay_n8n_webhook_secret,
-        "Idempotency-Key": event.id,
+    if not enabled():
+        raise TelegramDeliveryError("Relay notifications are disabled")
+    if not settings.relay_telegram_chat_id or not settings.telegram_bot_token:
+        raise TelegramDeliveryError("Relay Telegram destination or token is not configured")
+    request = {
+        "chat_id": settings.relay_telegram_chat_id,
+        "text": event.payload["message"],
+        "link_preview_options": {"is_disabled": True},
+        "protect_content": True,
     }
-    data = {**event.payload, "schema_version": 1, "event_id": event.id}
+    if settings.relay_telegram_thread_id > 0:
+        request["message_thread_id"] = settings.relay_telegram_thread_id
     try:
-        with httpx.Client(timeout=8, follow_redirects=False, trust_env=False) as client:
-            response = client.post(settings.relay_n8n_webhook_url, json=data, headers=headers)
-    except httpx.HTTPError:
-        raise RelayNotificationDeliveryError("Relay n8n webhook request failed") from None
-    if response.status_code != 204:
-        raise RelayNotificationDeliveryError(f"Relay n8n webhook returned HTTP {response.status_code}")
+        result = _telegram_api_call("sendMessage", request)
+    except TelegramDeliveryError as exc:
+        # The shared client may include remote error descriptions or a URL.
+        # Do not let these reach persistent Outbox errors or worker logs.
+        raise TelegramDeliveryError(
+            "Relay Telegram delivery failed", retry_after_seconds=exc.retry_after_seconds,
+        ) from None
+    except Exception:
+        raise TelegramDeliveryError("Relay Telegram delivery failed") from None
+    message_id = result.get("message_id")
+    if type(message_id) is not int or message_id <= 0:
+        raise TelegramDeliveryError("Telegram sendMessage returned no valid message_id")
