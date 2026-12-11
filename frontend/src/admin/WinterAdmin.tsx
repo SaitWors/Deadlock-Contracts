@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react"
 import { request, useResource } from "../community/api"
 import { localizeServerText, useLanguage } from "../i18n"
 import { useWinter } from "../winter/WinterProvider"
+import "./winter-admin.css"
 
 type Settings = {
   revision: number

@@ -5,6 +5,7 @@ import { request, useResource } from "../community/api"
 import { localizeServerText, useLanguage } from "../i18n"
 import { useWinter, type WinterEvent as EventData } from "./WinterProvider"
 import Tree from "./tree"
+import "./winter-event.css"
 
 const stages = [
   ["Первые украшения", "First ornaments"],

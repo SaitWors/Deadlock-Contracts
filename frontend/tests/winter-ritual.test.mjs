@@ -102,9 +102,11 @@ test("winter decoration honors opt-out and rolls back when the season ends", asy
   assert.equal(doc.querySelector(".winter-tree-layer"), null)
   assert.ok(doc.querySelector(".winter-event-timer time"))
   assert.ok(doc.querySelector(".winter-snow i"))
-  data.current = status(now, { total: 250 })
-  await act(async () => doc.dispatchEvent(new w.Event("visibilitychange")))
-  assert.equal(doc.querySelectorAll(".winter-tree-layer").length, 7)
+  for (const [index, total] of [25, 50, 100, 150, 175, 200, 250].entries()) {
+    data.current = status(now, { total })
+    await act(async () => doc.dispatchEvent(new w.Event("visibilitychange")))
+    assert.equal(doc.querySelectorAll(".winter-tree-layer").length, index + 1)
+  }
   const disable = [...doc.querySelectorAll("button")].find((item) =>
     item.textContent.includes("Disable holiday effects"),
   )

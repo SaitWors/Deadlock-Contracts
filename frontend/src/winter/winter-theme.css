@@ -1,0 +1,74 @@
+/* Seasonal decoration is scoped to the existing app shells. */
+[data-winter-theme] .bureau-atmosphere-film {
+  filter: saturate(.72) hue-rotate(11deg);
+}
+[data-winter-theme] .bureau-atmosphere-glow {
+  background: radial-gradient(ellipse at 60% 48%, #91bec527, transparent 65%),
+    radial-gradient(ellipse at 85% 72%, #d2a56d1c, transparent 43%);
+}
+[data-winter-theme] .ritual-objective-target img {
+  filter: saturate(.55) contrast(1.05) brightness(.78);
+}
+[data-winter-theme] .ritual-objective-target {
+  box-shadow: inset 0 2px #c7dce878;
+}
+[data-winter-theme] .bureau-header {
+  isolation: isolate;
+}
+[data-winter-theme] .bureau-header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -7px;
+  height: 13px;
+  z-index: -1;
+  opacity: .8;
+  pointer-events: none;
+  background: url("./garland.svg") repeat-x center bottom / 88px 16px;
+}
+.winter-wordmark {
+  display: inline-flex;
+  position: relative;
+  max-width: 100%;
+}
+.winter-wordmark::after {
+  position: absolute;
+  content: "";
+  inset: -1px 5% auto;
+  height: 16%;
+  pointer-events: none;
+  background: url("./garland.svg") repeat-x left top / 50% 100%;
+  opacity: .95;
+}
+.winter-snow {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 8;
+  pointer-events: none;
+}
+.winter-snow i {
+  position: absolute;
+  top: -8px;
+  left: var(--snow-x);
+  width: var(--snow-size);
+  height: var(--snow-size);
+  border-radius: 50%;
+  background: #dcecf4;
+  opacity: var(--snow-opacity);
+  animation: winter-fall var(--snow-time) var(--snow-delay) linear infinite;
+}
+.winter-snow[data-paused="true"] i {
+  animation-play-state: paused;
+}
+@keyframes winter-fall {
+  0% { transform: translate3d(0, 0, 0); }
+  48% { transform: translate3d(var(--snow-drift), 48vh, 0); }
+  100% { transform: translate3d(0, calc(100dvh + 14px), 0); }
+}
+
+@media (max-width: 660px) {
+  .winter-snow i:nth-child(n + 11) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .winter-snow { display: none; }
+}

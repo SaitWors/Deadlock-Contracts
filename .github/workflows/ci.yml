@@ -113,12 +113,19 @@ jobs:
           pnpm audit --audit-level high
 
       - name: Check formatting
+        id: formatting
         run: |
           pnpm exec oxfmt --check \
             src tests \
             vite.config.ts \
             package.json \
             index.html
+
+      - name: Show the formatter patch on failure
+        if: failure() && steps.formatting.outcome == 'failure'
+        run: |
+          pnpm exec oxfmt src tests vite.config.ts package.json index.html
+          git diff --no-color -- src tests vite.config.ts package.json index.html
 
       - name: Test contract signing and shared header
         run: pnpm test
@@ -218,6 +225,7 @@ jobs:
                   await page.getByRole("button", { name: /Раскрыть карточки|Reveal cards/ }).click()
                   const gift = page.getByRole("button", { name: /Развязать подарок|Unwrap gift/ })
                   await gift.waitFor()
+                  await page.locator(".winter-gift-lid").waitFor()
                   await gift.screenshot({ path: output + "/sealed-gift.png" })
                   await gift.click()
                   await page.locator('[data-winter][data-stage="opening"]').waitFor()

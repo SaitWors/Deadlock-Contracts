@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react"
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from "react"
 import Icon from "../icons/Icon"
 import { useLanguage } from "../i18n"
 import { useAppearance, useEffectsQuality, useReducedMotion } from "../Appearance"
 import CardSurface from "./CardSurface"
-import WinterGift from "./WinterGift"
 import { FavoriteButton, FavoriteError, type FavoriteControls } from "./favorites"
 import { createPackAudio } from "./pack-audio"
 import { deckRows, restingOffset, wideCard } from "./pack-layout"
@@ -12,6 +19,9 @@ import { PACK_REVEAL_PROFILE, revealProfile, type RevealProfile } from "./reveal
 import { RANKS, type Receipt } from "./types"
 import "./pack-reveal.css"
 import "./nightshift-archive.css"
+
+const loadWinterGift = () => import("./WinterGift")
+const WinterGift = lazy(loadWinterGift)
 
 type Stage = "sealed" | "opening" | "cards" | "results"
 type Flight = {
@@ -222,6 +232,7 @@ export default function PackReveal({
   }
 
   const open = () => {
+    if (winter && !reduced) void loadWinterGift().catch(() => {})
     if (dialogRef.current?.open) return
     stopSession()
     setRevealed([])
@@ -525,7 +536,9 @@ export default function PackReveal({
                   <span className="pack-wrapper">
                     <span className="pack-wrapper-pose">
                       {winter ? (
-                        <WinterGift />
+                        <Suspense fallback={null}>
+                          <WinterGift />
+                        </Suspense>
                       ) : (
                         <>
                           <span className="pack-envelope-body">

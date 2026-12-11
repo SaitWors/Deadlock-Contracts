@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react"
+import "./winter-gift.css"
 
 const sparks = [
   [-42, -41],

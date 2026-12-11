@@ -1,0 +1,60 @@
+.winter-gift, .winter-gift-box, .winter-gift-sparks {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.winter-gift-box {
+  overflow: visible;
+  filter: drop-shadow(0 10px 24px #080d11a8);
+}
+.winter-gift-lid, .winter-gift-ribbon { transform-box: fill-box; transform-origin: 50% 70%; }
+[data-winter][data-stage=opening] .winter-gift-lid {
+  animation: winter-lid-release .6s .23s cubic-bezier(.15,.55,.44,1) both;
+}
+[data-winter][data-stage=opening] .winter-gift-ribbon {
+  animation: winter-ribbon-release .6s cubic-bezier(.2,.52,.45,1) both;
+}
+.winter-gift-sparks { pointer-events: none; }
+.winter-gift-sparks i {
+  position: absolute;
+  left: 49%;
+  top: 46%;
+  width: 10px;
+  height: 10px;
+  opacity: 0;
+  background: #d3e6ee;
+  clip-path: polygon(50% 0,58% 38%,100% 50%,58% 60%,50% 100%,41% 60%,0 50%,41% 38%);
+}
+.winter-gift-sparks i:nth-child(3n) { background: #e8c591; }
+[data-winter][data-stage=opening] .winter-gift-sparks i {
+  animation: winter-gift-spark .72s calc(.28s + var(--spark-delay)) ease-out both;
+}
+.winter-reveal-actions {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  top: max(14px, env(safe-area-inset-top));
+  z-index: 8;
+}
+.winter-reveal-actions button { min-height: 36px; border: 1px solid #aa9680; color: #e6dece; }
+@keyframes winter-ribbon-release {
+  0% { transform: scale(1); opacity: 1; }
+  31% { transform: translateY(3px) scale(.83,1.15); }
+  100% { transform: translate(22px,-85px) rotate(34deg) scale(1.18); opacity: 0; }
+}
+@keyframes winter-lid-release {
+  0% { transform: translateY(0); }
+  77% { opacity: 1; }
+  100% { transform: translate(-20px,-82px) rotate(-23deg); opacity: 0; }
+}
+@keyframes winter-gift-spark {
+  0% { opacity: 0; transform: scale(.2); }
+  16% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--spark-x),var(--spark-y)) rotate(55deg) scale(.55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-winter] .winter-gift-lid,
+  [data-winter] .winter-gift-ribbon,
+  [data-winter] .winter-gift-sparks i { animation: none !important; }
+}

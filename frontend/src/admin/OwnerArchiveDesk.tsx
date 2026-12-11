@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react"
 import { request, useResource } from "../community/api"
 import { useLanguage } from "../i18n"
 import { Pager } from "../archive/ArchivePage"
@@ -9,7 +9,8 @@ import { useTransaction } from "../archive/transactions"
 import "../archive/archive.css"
 import "../archive/packs.css"
 import OwnerArenaDesk from "./OwnerArenaDesk"
-import WinterAdmin from "./WinterAdmin"
+
+const WinterAdmin = lazy(() => import("./WinterAdmin"))
 
 export default function OwnerArchiveDesk({
   csrf,
@@ -125,7 +126,11 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
           <button onClick={tx.clearReceipt}>{ru ? "Закрыть результат" : "Close result"}</button>
         </section>
       )}
-      {meta.data?.can_manage_winter && <WinterAdmin key={winterRevision} csrf={csrf} />}
+      {meta.data?.can_manage_winter && (
+        <Suspense fallback={null}>
+          <WinterAdmin key={winterRevision} csrf={csrf} />
+        </Suspense>
+      )}
       {isOwner && meta.data && <OwnerArenaDesk csrf={csrf} accountKey={meta.data.account_key} />}
       {meta.data && (
         <>
