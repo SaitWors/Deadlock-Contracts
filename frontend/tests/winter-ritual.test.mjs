@@ -63,6 +63,10 @@ async function setup(t, data, receipt, reduced = false) {
   w.IS_REACT_ACT_ENVIRONMENT = true
   w.Headers = Headers
   w.AbortController = AbortController
+  w.MessageChannel = class {
+    port1 = { onmessage: null }
+    port2 = { postMessage: () => w.setTimeout(() => this.port1.onmessage?.(), 0) }
+  }
   w.fetch = async () => ({ ok: true, json: async () => data.current })
   w.localStorage.setItem("dc.ui.language", "en")
   w.matchMedia = (query) => ({
