@@ -8,7 +8,13 @@ import { Pager } from "../archive/ArchivePage"
 import { STATUS, type Card } from "../archive/types"
 import "../archive/archive.css"
 
-export default function CardReviewDesk({ csrf }: { csrf: string }) {
+export default function CardReviewDesk({
+  csrf,
+  canManageWinter = false,
+}: {
+  csrf: string
+  canManageWinter?: boolean
+}) {
   const { language } = useLanguage()
   const ru = language === "ru"
   const [view, setView] = useState<"review" | "studio">("review")
@@ -129,7 +135,7 @@ export default function CardReviewDesk({ csrf }: { csrf: string }) {
                     </a>
                   )}
                   {card.review_note && <p>{card.review_note}</p>}
-                  {["PENDING", "PUBLISHED"].includes(card.status) && (
+                  {(!card.season || canManageWinter) && ["PENDING", "PUBLISHED"].includes(card.status) && (
                     <>
                       <label>
                         {ru ? "Пояснение автору" : "Note to author"}

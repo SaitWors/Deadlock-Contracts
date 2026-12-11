@@ -12,6 +12,7 @@ import PublicContent, { readPublicCopy } from "./PublicContent"
 import { MCGCredit, matchModeLabel, useLanguage } from "./i18n"
 import { publicUrl, resolvePublicRoute, type PublicPage } from "./publicRoutes"
 import type { NavigationIconName } from "./icons/NavigationIcon"
+import { WinterHome } from "./winter/WinterProvider"
 import "./guest-journey.css"
 
 const ContractSigning = lazy(() => import("./ContractSigning"))
@@ -481,6 +482,7 @@ export default function Landing() {
               ))}
             </section>
             {board}
+            <WinterHome />
             <section className="ritual-daily ritual-container" aria-labelledby="daily-title">
               <CollectionPreview language={language} />
               <div>

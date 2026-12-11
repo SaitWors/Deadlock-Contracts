@@ -4,7 +4,14 @@ import { useLanguage } from "../i18n"
 import type { FavoriteControls } from "./favorites"
 import { TransactionStatus, useTransaction } from "./transactions"
 
-type Gift = { id: string; title: string; remaining: number; draws: number; active: boolean }
+type Gift = {
+  id: string
+  title: string
+  remaining: number
+  draws: number
+  active: boolean
+  kind?: "WINTER_RITUAL"
+}
 
 export default function GiftPacks({
   accountKey,
@@ -57,6 +64,7 @@ export default function GiftPacks({
         <div key={gift.id} className="archive-actions">
           <p>
             <strong>{gift.title}</strong>{" "}
+            {gift.kind === "WINTER_RITUAL" && <span>· Winter 2026 </span>}
             {ru
               ? `· ${gift.remaining} шт. · ${gift.draws} карт в каждом`
               : `· ${gift.remaining} left · ${gift.draws} cards each`}

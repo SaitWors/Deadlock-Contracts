@@ -4,11 +4,12 @@ import { useLanguage } from "../i18n"
 import { Pager } from "../archive/ArchivePage"
 import CardPreview from "../archive/CardPreview"
 import PackReveal from "../archive/PackReveal"
-import { RANKS, type Card, type Meta, type Pack } from "../archive/types"
+import { RANKS, type Card, type Meta, type Pack, type Receipt } from "../archive/types"
 import { useTransaction } from "../archive/transactions"
 import "../archive/archive.css"
 import "../archive/packs.css"
 import OwnerArenaDesk from "./OwnerArenaDesk"
+import WinterAdmin from "./WinterAdmin"
 
 export default function OwnerArchiveDesk({
   csrf,
@@ -36,6 +37,7 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
   const ru = language === "ru"
   const meta = useResource<Meta>("/api/archive/meta")
   const [offset, setOffset] = useState(0)
+  const [winterRevision, setWinterRevision] = useState(0)
   const packs = useResource<{ items: Pack[]; total: number }>(
     `/api/owner/archive/packs?offset=${offset}`,
   )
@@ -59,6 +61,7 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
         body: JSON.stringify({ revision: pack.revision }),
       })
       packs.reload()
+      setWinterRevision((value) => value + 1)
     } catch (reason) {
       setError((reason as Error).message)
       packs.reload()
@@ -122,6 +125,7 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
           <button onClick={tx.clearReceipt}>{ru ? "Закрыть результат" : "Close result"}</button>
         </section>
       )}
+      {meta.data?.can_manage_winter && <WinterAdmin key={winterRevision} csrf={csrf} />}
       {isOwner && meta.data && <OwnerArenaDesk csrf={csrf} accountKey={meta.data.account_key} />}
       {meta.data && (
         <>
@@ -134,6 +138,7 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
               onSaved={() => {
                 setEditing(null)
                 packs.reload()
+                setWinterRevision((value) => value + 1)
               }}
               onCancel={() => setEditing(null)}
             />
@@ -143,9 +148,10 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
                 {ru ? "Создать пак" : "Create pack"}
               </button>
               <div className="archive-owner-packs">
-                {packs.data?.items.map((pack) => (
+                {packs.data?.items.filter((pack) => pack.kind !== "WINTER_RITUAL" || meta.data?.can_manage_winter).map((pack) => (
                   <article key={pack.id}>
                     <h3>{pack.title}</h3>
+                    {pack.kind === "WINTER_RITUAL" && <p>Winter 2026</p>}
                     <p>
                       {pack.draws} {ru ? "карточек" : "cards"} ·{" "}
                       {pack.active
@@ -320,7 +326,8 @@ function PackForm({
   const ru = language === "ru"
   const [title, setTitle] = useState(initial?.title || "")
   const [description, setDescription] = useState(initial?.description || "")
-  const price = initial?.price ?? 30
+  const [winter, setWinter] = useState(initial?.kind === "WINTER_RITUAL")
+  const price = winter ? 0 : (initial?.price ?? 30)
   const [draws, setDraws] = useState(initial?.draws || 1)
   const [active, setActive] = useState(initial?.active || false)
   const starter = initial?.starter ?? false
@@ -340,13 +347,38 @@ function PackForm({
     draws,
     active,
     starter,
-    ...(versionTwo ? { kind: initial.kind } : {}),
+    ...(winter ? { kind: "WINTER_RITUAL" } : versionTwo ? { kind: initial.kind } : {}),
     entries: entries.map((entry) => ({ card_id: entry.card_id, weight: entry.weight })),
   }
   const previewBody = JSON.stringify({
     ...payload,
     title: title.trim().length >= 2 ? title : "Pack preview",
   })
+  const previewItems = entries
+    .slice(0, draws)
+    .flatMap(({ card }) =>
+      card ? [{ id: card.id, card, duplicate: false, test_grant: false, recycle_value: 0 }] : [],
+    )
+  const holidayPreview: Receipt | null =
+    winter && previewItems.length
+      ? {
+          id: "seasonal-pack-preview",
+          kind: "GIFT_PACK_OPEN",
+          delta: 0,
+          balance_after: 0,
+          created_at: "",
+          items: previewItems,
+          pack: {
+            id: initial?.id ?? "seasonal-pack-preview",
+            title: title || "Winter Ritual 2026",
+            price: 0,
+            revision: initial?.revision ?? 1,
+            draws,
+            odds: preview?.odds ?? [],
+            kind: "WINTER_RITUAL",
+          },
+        }
+      : null
   useEffect(() => {
     const abort = new AbortController()
     setPreview(null)
@@ -398,6 +430,26 @@ function PackForm({
         </h3>
         {error && <p role="alert">{error}</p>}
         <fieldset disabled={busy}>
+          {meta.can_manage_winter && !initial && (
+            <label className="archive-check">
+              <input
+                type="checkbox"
+                checked={winter}
+                onChange={(event) => {
+                  setWinter(event.target.checked)
+                  setEntries([])
+                }}
+              />
+              {ru ? "Новогодний пак Winter 2026" : "Winter 2026 holiday pack"}
+            </label>
+          )}
+          {winter && (
+            <p>
+              {ru
+                ? "Бесплатная награда ёлки с праздничным раскрытием. Даты задаются в Winter Ritual 2026."
+                : "A free tree reward with a holiday reveal. Set the schedule in Winter Ritual 2026."}
+            </p>
+          )}
           <label>
             {ru ? "Название конверта" : "Pack title"}
             <input
@@ -435,7 +487,13 @@ function PackForm({
               checked={active}
               onChange={(event) => setActive(event.target.checked)}
             />
-            {ru ? "Опубликовать и разрешить открытие" : "Publish and allow opening"}
+            {winter
+              ? ru
+                ? "Сделать пак доступным для выбора в событии"
+                : "Make this pack selectable for the event"
+              : ru
+                ? "Опубликовать и разрешить открытие"
+                : "Publish and allow opening"}
           </label>
         </fieldset>
         {versionTwo ? (
@@ -538,28 +596,33 @@ function PackForm({
           </button>
         </div>
       </form>
-      <CardPicker
-        meta={meta}
-        excludeBases
-        selected={entries.map((entry) => entry.card_id)}
-        disabled={busy || entries.length >= 400}
-        onPick={(card) =>
-          setEntries((old) =>
-            old.some((entry) => entry.card_id === card.id)
-              ? old
-              : [
-                  ...old,
-                  {
-                    card_id: card.id,
-                    card,
-                    rank: card.rank,
-                    weight: meta.default_weights[card.rank],
-                    percent: 0,
-                  },
-                ],
-          )
-        }
-      />
+      <div>
+        {holidayPreview && <PackReveal receipt={holidayPreview} preview />}
+        <CardPicker
+          key={String(winter)}
+          meta={meta}
+          winter={winter}
+          excludeBases
+          selected={entries.map((entry) => entry.card_id)}
+          disabled={busy || entries.length >= 400}
+          onPick={(card) =>
+            setEntries((old) =>
+              old.some((entry) => entry.card_id === card.id)
+                ? old
+                : [
+                    ...old,
+                    {
+                      card_id: card.id,
+                      card,
+                      rank: card.rank,
+                      weight: meta.default_weights[card.rank],
+                      percent: 0,
+                    },
+                  ],
+            )
+          }
+        />
+      </div>
     </div>
   )
 }
@@ -606,12 +669,14 @@ function CardPicker({
   onPick,
   disabled = false,
   excludeBases = false,
+  winter = false,
 }: {
   meta: Meta
   selected: string[]
   onPick: (card: Card) => void
   disabled?: boolean
   excludeBases?: boolean
+  winter?: boolean
 }) {
   const { language } = useLanguage()
   const ru = language === "ru"
@@ -621,7 +686,7 @@ function CardPicker({
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
   const cards = useResource<{ items: Card[]; total: number }>(
-    `/api/archive/cards?hero=${hero}${rank ? `&rank=${rank}` : ""}${excludeBases ? "&category=HERO" : ""}&q=${encodeURIComponent(search)}&offset=${offset}`,
+    `/api/archive/cards?hero=${hero}${rank ? `&rank=${rank}` : ""}${excludeBases ? "&category=HERO" : ""}&q=${encodeURIComponent(search)}&offset=${offset}&winter=${winter}`,
   )
   return (
     <section className="archive-card-picker">

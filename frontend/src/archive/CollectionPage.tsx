@@ -41,6 +41,7 @@ export default function CollectionPage({
   const ru = language === "ru"
   const [hero, setHero] = useState("")
   const [rank, setRank] = useState("")
+  const [winter, setWinter] = useState(false)
   const [q, setQ] = useState("")
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
@@ -65,7 +66,7 @@ export default function CollectionPage({
     }
   }, [focusDuplicates])
   const inventory = useResource<Inventory>(
-    `/api/archive/inventory?hero=${hero}${rank ? `&rank=${rank}` : ""}&q=${encodeURIComponent(search)}&offset=${offset}&refresh=${revision}&favorites_only=${favoritesOnly}&scope=${scope}&duplicates_only=${duplicatesOnly}`,
+    `/api/archive/inventory?hero=${hero}${rank ? `&rank=${rank}` : ""}&q=${encodeURIComponent(search)}&offset=${offset}&refresh=${revision}&favorites_only=${favoritesOnly}&scope=${scope}&duplicates_only=${duplicatesOnly}&winter=${winter}`,
   )
   const coverage = useResource<{ items: { hero: string; rank: string; count: number }[] }>(
     `/api/archive/inventory/coverage?refresh=${revision}&scope=${scope}`,
@@ -286,6 +287,17 @@ export default function CollectionPage({
         </label>
         <button>{ru ? "Найти" : "Search"}</button>
       </form>
+      <label className="archive-check">
+        <input
+          type="checkbox"
+          checked={winter}
+          onChange={(event) => {
+            setWinter(event.target.checked)
+            setOffset(0)
+          }}
+        />
+        {ru ? "Только Winter 2026" : "Winter 2026 only"}
+      </label>
       <label className="archive-check">
         <input
           name="favorites_only"

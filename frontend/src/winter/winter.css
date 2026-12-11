@@ -1,0 +1,221 @@
+/* Season styling is scoped to the normal app shells. The archive marker stays year-round. */
+[data-winter-theme] .bureau-atmosphere-film {
+  filter: saturate(.72) hue-rotate(11deg);
+}
+[data-winter-theme] .bureau-atmosphere-glow {
+  background: radial-gradient(ellipse at 60% 48%, #91bec527, transparent 65%),
+    radial-gradient(ellipse at 85% 72%, #d2a56d1c, transparent 43%);
+}
+[data-winter-theme] .ritual-objective-target img {
+  filter: saturate(.55) contrast(1.05) brightness(.78);
+}
+[data-winter-theme] .ritual-objective-target {
+  box-shadow: inset 0 2px #c7dce878;
+}
+[data-winter-theme] .bureau-header {
+  isolation: isolate;
+}
+[data-winter-theme] .bureau-header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -7px;
+  height: 13px;
+  z-index: -1;
+  opacity: .8;
+  pointer-events: none;
+  background: url("./garland.svg") repeat-x center bottom / 88px 16px;
+}
+.winter-wordmark {
+  display: inline-flex;
+  position: relative;
+  max-width: 100%;
+}
+.winter-wordmark::after {
+  position: absolute;
+  content: "";
+  inset: -1px 5% auto;
+  height: 16%;
+  pointer-events: none;
+  background: url("./garland.svg") repeat-x left top / 50% 100%;
+  opacity: .95;
+}
+.winter-snow {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 8;
+  pointer-events: none;
+}
+.winter-snow i {
+  position: absolute;
+  top: -8px;
+  left: var(--snow-x);
+  width: var(--snow-size);
+  height: var(--snow-size);
+  border-radius: 50%;
+  background: #dcecf4;
+  opacity: var(--snow-opacity);
+  animation: winter-fall var(--snow-time) var(--snow-delay) linear infinite;
+}
+.winter-snow[data-paused="true"] i {
+  animation-play-state: paused;
+}
+@keyframes winter-fall {
+  0% { transform: translate3d(0, 0, 0); }
+  48% { transform: translate3d(var(--snow-drift), 48vh, 0); }
+  100% { transform: translate3d(0, calc(100dvh + 14px), 0); }
+}
+.winter-event {
+  --winter-ice: #c7dce8;
+  --winter-gold: #e3c18d;
+  display: grid;
+  grid-template-columns: minmax(190px, 30%) minmax(0, 1fr);
+  width: min(1120px, calc(100% - 36px));
+  margin: clamp(20px, 4vw, 48px) auto;
+  overflow: clip;
+  border: 1px solid #6c6654;
+  color: #e2ebea;
+  background: #151f25;
+}
+.dc-workspace .winter-event { width: 100%; margin-top: 16px; }
+.winter-event-art {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 100%;
+  padding: clamp(8px, 3vw, 28px);
+  border-right: 1px solid #344850;
+  background: #1d2b33;
+}
+.winter-tree {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+}
+.winter-tree-layer[data-new="true"] {
+  animation: winter-ornament-in .65s ease-out both;
+}
+@keyframes winter-ornament-in {
+  from { opacity: .1; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.winter-event-body {
+  padding: clamp(16px, 3vw, 34px);
+  min-width: 0;
+}
+.winter-event-body > p { margin: 10px 0; color: var(--winter-ice); line-height: 1.5; }
+.winter-event-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+}
+.winter-event-heading h2 {
+  margin: 4px 0 0;
+  color: #f0e2ca;
+  font-size: clamp(24px, 3vw, 38px);
+  line-height: 1.12;
+}
+.winter-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--winter-gold);
+  font-size: .79rem;
+  font-weight: 650;
+  letter-spacing: .06em;
+}
+.winter-event-timer {
+  display: grid;
+  gap: 2px;
+  font-size: .74rem;
+  color: var(--winter-ice);
+}
+.winter-event-timer time {
+  color: var(--winter-gold);
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.winter-event-progress { margin: 16px 0 12px; }
+.winter-event-progress label, .winter-event-counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.winter-event-progress progress {
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin: 6px 0 9px;
+  border: 0;
+  background: #263b43;
+  color: var(--winter-gold);
+  accent-color: var(--winter-gold);
+}
+.winter-event-progress progress::-webkit-progress-bar { background-color: #263b43; }
+.winter-event-progress progress::-webkit-progress-value { background-color: var(--winter-gold); }
+.winter-event-progress progress::-moz-progress-bar { background-color: var(--winter-gold); }
+.winter-event-counts, .winter-next { font-size: .85rem; }
+.winter-next svg { vertical-align: text-bottom; }
+.winter-milestones, .winter-pool ul { list-style: none; padding: 0; margin: 12px 0; }
+.winter-milestones li {
+  display: grid;
+  grid-template-columns: minmax(3ch, 4ch) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 0;
+  border-top: 1px solid #35444a;
+  color: #bccdd2;
+  font-size: .85rem;
+}
+.winter-target { font-variant-numeric: tabular-nums; }
+.winter-milestones li[data-reached="true"] .winter-target { font-weight: 700; color: var(--winter-gold); }
+.winter-reward { color: var(--winter-gold); text-align: right; }
+.winter-event .btn-primary, .winter-event .btn-ghost {
+  min-height: 34px;
+  padding: 5px 10px;
+  color: #e7eced;
+  border-color: #6b797e;
+  font-size: .82rem;
+}
+.winter-event .btn-primary {
+  background: #d8ba87;
+  border-color: #d8ba87;
+  color: #1c2325;
+}
+.winter-event .btn-ghost:hover { color: var(--winter-gold); }
+.winter-event-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.winter-pool {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #394e58;
+  font-size: .85rem;
+}
+.winter-pool li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; }
+.winter-pool li + li { border-top: 1px solid #35444a; }
+.archive-card[data-season="winter-2026"] .archive-card-edition {
+  background: #193438;
+  color: #f0dfc0;
+  box-shadow: inset 0 0 0 1px #9c8058;
+}
+@media (max-width: 660px) {
+  .winter-event { grid-template-columns: minmax(0, 1fr); }
+  .winter-event-art { padding: 8px; border-right: 0; border-bottom: 1px solid #344850; }
+  .winter-tree { max-width: 175px; }
+  .winter-snow i:nth-child(n + 11) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .winter-snow { display: none; }
+  .winter-tree-layer[data-new="true"] { animation: none; }
+}
+
+.winter-admin-form { margin-top: 12px; }
+.winter-admin-stats { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.winter-admin-milestones { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
+.winter-admin-milestones > div { border: 1px solid currentColor; padding: 8px; }

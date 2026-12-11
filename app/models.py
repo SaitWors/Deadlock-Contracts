@@ -80,6 +80,7 @@ class ArchiveCard(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    season: Mapped[str | None] = mapped_column(String(24))
 
 
 class ArchiveCipher(Base):
@@ -122,6 +123,7 @@ class ArchivePack(Base):
     revision: Mapped[int] = mapped_column(Integer, default=1)
     active: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     starter: Mapped[bool] = mapped_column(Boolean, default=False)
+    season: Mapped[str | None] = mapped_column(String(24))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

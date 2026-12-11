@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..models import ArchiveCard, ArchiveOperation, ArchivePack, ArchivePackVersion
 from ..pack_models import ArchivePackGift
+from ..winter_models import WINTER_PACK_KIND
 from . import archive_packs as packs
 from .arena_catalog_repair import is_pristine_arena_card
 
@@ -17,7 +18,7 @@ def grant_card(db: Session, actor_id: str, recipient_id: str, card_id: str, payl
     if replay:
         return packs.receipt_payload(operation)
     card = db.scalar(select(ArchiveCard).where(ArchiveCard.id == card_id).with_for_update(read=True))
-    if (not card or card.revision != payload.revision or card.status != "PUBLISHED"
+    if (not card or card.season or card.revision != payload.revision or card.status != "PUBLISHED"
             or not card.image_digest or not card.image_data or is_pristine_arena_card(card)):
         raise HTTPException(409, "Карточка изменилась или недоступна / Card changed or unavailable")
     items = packs.issue(db, operation, [card] * payload.quantity)
@@ -27,7 +28,8 @@ def grant_card(db: Session, actor_id: str, recipient_id: str, card_id: str, payl
 
 def _available_pool(db: Session, pack_id: str, *, revision=None, version=None):
     pack = db.scalar(select(ArchivePack).where(ArchivePack.id == pack_id).with_for_update(read=True))
-    if not pack or not pack.active or (revision is not None and pack.revision != revision):
+    held_winter_pack = version is not None and version.config.get("kind") == WINTER_PACK_KIND
+    if not pack or (not held_winter_pack and (pack.season or not pack.active)) or (revision is not None and pack.revision != revision):
         raise HTTPException(409, "Конверт изменился или недоступен / Pack changed or unavailable")
     version = version or packs.pack_version(db, pack)
     if not version:
@@ -62,8 +64,10 @@ def list_gifts(db: Session, recipient_id: str) -> dict:
         .order_by(ArchiveOperation.created_at, ArchiveOperation.id)
     )
     return {"items": [
-        {"id": gift.grant_id, "remaining": gift.remaining, "active": active,
-         "title": version.config["title"], "draws": version.config["draws"]}
+        {"id": gift.grant_id, "remaining": gift.remaining,
+         "active": active or version.config.get("kind") == WINTER_PACK_KIND,
+         "title": version.config["title"], "draws": version.config["draws"],
+         **({"kind": WINTER_PACK_KIND} if version.config.get("kind") == WINTER_PACK_KIND else {})}
         for gift, version, active in rows
     ]}
 

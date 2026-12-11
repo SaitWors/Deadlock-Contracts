@@ -349,6 +349,16 @@ function AppearanceDialog({ onClose }: { onClose: () => void }) {
           onChange={(e) => update({ packSound: e.target.checked })}
         />
       </label>
+      <label className="ns-motion-control">
+        <span>
+          <b>{ru ? "Праздничные эффекты" : "Holiday effects"}</b>
+        </span>
+        <input
+          type="checkbox"
+          checked={appearance.winterEffects}
+          onChange={(event) => update({ winterEffects: event.target.checked })}
+        />
+      </label>
       {bannerAccount && (
         <Suspense fallback={null}>
           <BannerPreferences key={bannerAccount.id} account={bannerAccount} ru={ru} />

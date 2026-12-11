@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react"
 import Landing from "./Landing"
 import { AppearanceProvider } from "./Appearance"
+import { WinterProvider } from "./winter/WinterProvider"
 import { legacyPublicUrl, resolvePublicRoute } from "./publicRoutes"
 const Dashboard = lazy(() => import("./Dashboard"))
 const PublicDossier = lazy(() => import("./PublicDossier"))
@@ -182,18 +183,20 @@ function AppContent() {
   return (
     <LanguageProvider publicRoute={publicRoute}>
       <AppearanceProvider>
-        <AnnouncementProvider>
-          <AnnouncementLayer />
-          <Suspense
-            fallback={
-              <main className="community-page" role="status">
-                <div className="dc-loader" />
-              </main>
-            }
-          >
-            <AppRoutes onSession={setPrivateSession} />
-          </Suspense>
-        </AnnouncementProvider>
+        <WinterProvider>
+          <AnnouncementProvider>
+            <AnnouncementLayer />
+            <Suspense
+              fallback={
+                <main className="community-page" role="status">
+                  <div className="dc-loader" />
+                </main>
+              }
+            >
+              <AppRoutes onSession={setPrivateSession} />
+            </Suspense>
+          </AnnouncementProvider>
+        </WinterProvider>
       </AppearanceProvider>
     </LanguageProvider>
   )

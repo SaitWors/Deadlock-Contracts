@@ -18,6 +18,7 @@
       motion: p.motion === false || p.motion === "OFF" ? "OFF" : p.motion === "FULL" ? "FULL" : "SYSTEM",
       effectsQuality: p.effectsQuality === "FULL" || p.effectsQuality === "LITE" ? p.effectsQuality : "AUTO",
       packSound: p.packSound === true,
+      winterEffects: p.winterEffects !== false,
     };
   }
   const rgb = (hex) => hex.match(/[a-f\d]{2}/gi).map((v) => parseInt(v, 16));

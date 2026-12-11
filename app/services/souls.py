@@ -145,7 +145,7 @@ def daily_version(db, free, *, lock=False):
     version = db.get(ArchivePackVersion, free.pack_version_id) if free and free.pack_version_id else None
     if not version:
         return None
-    stmt = select(ArchivePack).where(ArchivePack.id == version.pack_id, ArchivePack.active.is_(True))
+    stmt = select(ArchivePack).where(ArchivePack.id == version.pack_id, ArchivePack.active.is_(True), ArchivePack.season.is_(None))
     if lock:
         stmt = stmt.with_for_update(read=True).execution_options(populate_existing=True)
     if db.scalar(stmt) is None:

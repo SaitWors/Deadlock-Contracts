@@ -1,4 +1,5 @@
 import BureauAtmosphere from "./BureauAtmosphere"
+import { WinterHome } from "./winter/WinterProvider"
 import { useAdminCopy } from "./admin/admin-copy"
 import SvgIcon, { type IconName } from "./icons/Icon"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -1899,6 +1900,8 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                 : "Could not load the board. Retry loading"}
             </button>
           )}
+
+          {tab === "home" && <WinterHome csrf={csrf} onCollection={() => setTab("packs")} />}
 
           {tab === "home" && (
             <FoundationOverview
@@ -4367,7 +4370,7 @@ function AdminConsole({
       )}
       {section === "cards" && (
         <Suspense fallback={<p role="status">{copy("Карточки / Cards…")}</p>}>
-          <CardReviewDesk csrf={csrf} />
+          <CardReviewDesk csrf={csrf} canManageWinter={auth.can_grant_rewards} />
         </Suspense>
       )}
       {section === "bureau_reports" && (

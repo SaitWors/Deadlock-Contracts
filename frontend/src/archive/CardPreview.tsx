@@ -11,7 +11,7 @@ export default function CardPreview({
   preloadArtwork = false,
 }: {
   card: Pick<Card, "rank" | "title" | "hero_name" | "image_url" | "crop_x" | "crop_y" | "zoom"> &
-    Partial<Pick<Card, "id" | "source_url" | "release_poster" | "category">>
+    Partial<Pick<Card, "id" | "source_url" | "release_poster" | "category" | "season">>
   artOverlay?: ReactNode
   preserveArtwork?: boolean
   preloadArtwork?: boolean
@@ -32,10 +32,11 @@ export default function CardPreview({
       data-rank={card.rank}
       data-category={base ? "BASE" : "HERO"}
       data-tier={tier}
+      data-season={card.season || undefined}
       data-release={releasePoster ? "city-never-sleeps" : undefined}
       data-full-artwork={releasePoster || preserveArtwork ? "true" : undefined}
       style={{ "--rank": CARD_RANK_COLORS[base ? "EX" : card.rank] } as React.CSSProperties}
-      aria-label={`${card.hero_name} · ${card.title} · ${card.rank}`}
+      aria-label={`${card.hero_name} · ${card.title} · ${card.rank}${card.season ? " · Winter 2026" : ""}`}
       title={`${card.hero_name} · ${card.title} · ${card.rank}`}
     >
       <div className="archive-card-art">
@@ -90,7 +91,7 @@ export default function CardPreview({
         <path d="M361 558V574M353 566H369" stroke="currentColor" opacity=".7" />
       </svg>
       <span className="archive-card-edition" aria-hidden="true">
-        {base ? "EX / BASE" : "DC / ARCHIVE"}
+        {card.season ? "WINTER 2026" : base ? "EX / BASE" : "DC / ARCHIVE"}
       </span>
       <span className="archive-rank">{card.rank}</span>
       <figcaption>

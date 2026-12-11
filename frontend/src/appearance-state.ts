@@ -8,6 +8,7 @@ export type Appearance = {
   motion: MotionMode
   effectsQuality: EffectsQuality
   packSound: boolean
+  winterEffects: boolean
 }
 export const APPEARANCE_KEY = "dc.ui.appearance"
 export const SYSTEM_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
@@ -19,6 +20,7 @@ export const defaultAppearance: Appearance = {
   motion: "SYSTEM",
   effectsQuality: "AUTO",
   packSound: false,
+  winterEffects: true,
 }
 export const themeModes: ThemeMode[] = ["system", "light", "dark", "black", "custom"]
 
@@ -43,6 +45,7 @@ export function normalizeAppearance(value: unknown): Appearance {
     effectsQuality:
       p.effectsQuality === "FULL" || p.effectsQuality === "LITE" ? p.effectsQuality : "AUTO",
     packSound: p.packSound === true,
+    winterEffects: p.winterEffects !== false,
   }
 }
 export function resolveReducedMotion(mode: MotionMode, systemReduced: boolean) {

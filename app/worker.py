@@ -3423,6 +3423,12 @@ def run() -> None:
                 hero_vote_maintenance(SessionLocal)
             except Exception:
                 log.exception("Community hero poll refresh failed")
+            try:
+                from .services.winter import maintenance as winter_maintenance
+
+                winter_maintenance(SessionLocal)
+            except Exception:
+                log.exception("Winter Ritual reconciliation status could not be saved")
             if relay_notifications.enabled():
                 try:
                     with SessionLocal() as db:

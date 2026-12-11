@@ -1,3 +1,7 @@
+import { useWinter } from "./winter/WinterProvider"
+
 export default function BrandLogo() {
-  return <img src="/static/brand/wordmark.png" alt="" width="704" height="176" />
+  const { theme } = useWinter()
+  const wordmark = <img src="/static/brand/wordmark.png" alt="" width="704" height="176" />
+  return theme ? <span className="winter-wordmark">{wordmark}</span> : wordmark
 }

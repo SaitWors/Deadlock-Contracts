@@ -26,6 +26,7 @@ from ..models import (
     PublicProfile,
     utcnow,
 )
+from ..winter_models import WINTER_PACK_KIND, WINTER_SEASON
 from . import pack_rules
 from .archive import (
     ECONOMY_SCOPES,
@@ -77,9 +78,9 @@ def cards_for_pool(db, entries, *, lock=False):
     return {card.id: card for card in db.scalars(statement)}
 
 
-def collectible_pack_card(card, *, has_artwork=None):
+def collectible_pack_card(card, *, has_artwork=None, season=None):
     from .arena_catalog_repair import is_pristine_arena_card
-    return bool(card.status == "PUBLISHED" and card.hero in HEROES and card.rank in RANKS
+    return bool(card.status == "PUBLISHED" and card.season == season and card.hero in HEROES and card.rank in RANKS
                 and card.image_digest and (card.image_data if has_artwork is None else has_artwork)
                 and not is_pristine_arena_card(card))
 
@@ -107,13 +108,17 @@ def ready_v2_pool(db, entries, cards, *, lock=False, collectible=collectible_pac
 def configuration(db, payload):
     entries = [{"card_id": str(entry.card_id), "weight": entry.weight} for entry in payload.entries]
     cards = cards_for_pool(db, entries, lock=True)
-    if not ready_pool(entries, cards):
+    kind = getattr(payload, "kind", "LEGACY")
+    winter = kind == WINTER_PACK_KIND
+    season = WINTER_SEASON if winter else None
+    if (winter and (payload.price != 0 or payload.starter)) or (not winter and payload.price < 1):
+        raise HTTPException(422, "Неверная цена или режим выдачи пака / Invalid pack price or availability")
+    if not ready_pool(entries, cards, collectible=lambda card: collectible_pack_card(card, season=season)):
         raise HTTPException(422, "В состав можно включить только опубликованные карточки с изображением / Published artwork required")
     for entry in entries:
         entry["rank"] = cards[entry["card_id"]].rank
     if any(entry["rank"] == "EX" for entry in entries):
         raise HTTPException(422, "EX не входит в обычные конверты / EX bases are excluded from ordinary packs")
-    kind = getattr(payload, "kind", "LEGACY")
     if kind in pack_rules.PRESETS:
         preset = pack_rules.PRESETS[kind]
         if payload.price != preset["price"] or payload.draws != len(preset["slots"]) or payload.starter:
@@ -126,7 +131,8 @@ def configuration(db, payload):
                 "draws": payload.draws, "entries": entries, "price_model": 3, "kind": kind,
                 "rule_version": pack_rules.RULE_VERSION, "slots": list(preset["slots"])}
     return {"title": payload.title, "description": payload.description, "price": payload.price,
-            "draws": payload.draws, "entries": entries, "price_model": PRICE_MODEL}
+            "draws": payload.draws, "entries": entries, "price_model": PRICE_MODEL,
+            **({"kind": WINTER_PACK_KIND} if winter else {})}
 
 
 def v2_recommendation(config):
@@ -168,7 +174,7 @@ def pack_payload(db, pack, *, detailed=False, version=None, user_id=None, scope=
     cards = cards_for_pool(db, config["entries"])
     metadata = battle_metadata(db, cards.values())
     is_v2 = config.get("rule_version") == pack_rules.RULE_VERSION
-    ready = bool(ready_v2_pool(db, config["entries"], cards) if is_v2 else ready_pool(config["entries"], cards))
+    ready = bool(ready_v2_pool(db, config["entries"], cards) if is_v2 else free_pool_cards(db, config, cards))
     cover = next((card for card in cards.values() if card.status == "PUBLISHED"), None)
     result = {"id": pack.id, "revision": pack.revision, "active": pack.active, "starter": pack.starter,
               "title": config["title"], "description": config["description"], "price": config["price"],
@@ -294,7 +300,7 @@ def open_pack(db, user_id, pack_id, payload):
     if replay:
         return receipt_payload(operation)
     pack = db.scalar(select(ArchivePack).where(ArchivePack.id == pack_id).with_for_update())
-    if not pack or not pack.active:
+    if not pack or not pack.active or pack.season:
         raise HTTPException(409, "Конверт сейчас недоступен / Pack unavailable")
     if pack.revision != payload.revision:
         raise HTTPException(409, "Состав или цена изменились. Обновите конверт / Pack changed; refresh first")
@@ -427,7 +433,7 @@ def acquire(db, user_id, card_id, payload, *, owner=False):
     if replay:
         return receipt_payload(operation)
     card = db.scalar(select(ArchiveCard).where(ArchiveCard.id == card_id).with_for_update(read=True))
-    if not card or card.status != "PUBLISHED" or not card.image_digest:
+    if not card or card.season or card.status != "PUBLISHED" or not card.image_digest:
         raise HTTPException(409, "Карточка сейчас недоступна / Card unavailable")
     if card.rank == "EX" and not owner:
         from .battle_service import assert_ex_purchase
@@ -488,7 +494,7 @@ def set_favorite(db, user_id, card_id, favorite, scope="REAL"):
     return {"card_id": card_id, "favorite": favorite}
 
 
-def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="REAL", duplicates_only=False):
+def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="REAL", duplicates_only=False, *, winter=False):
     from ..battle_models import BattleItemReservation, BattleMatch
     reserved = select(BattleItemReservation.item_id).join(BattleMatch, BattleMatch.id == BattleItemReservation.match_id).where(
         BattleItemReservation.item_id == ArchiveItem.id, BattleMatch.status == "ACTIVE").exists()
@@ -505,6 +511,8 @@ def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="R
         statement = statement.where(ArchiveCard.rank == rank)
     if q:
         statement = statement.where(ArchiveCard.title.ilike("%" + q.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%", escape="\\"))
+    if winter:
+        statement = statement.where(ArchiveCard.season == WINTER_SEASON)
     if favorites_only:
         statement = statement.where(favorite)
     statement = statement.group_by(ArchiveCard.id)
@@ -564,7 +572,11 @@ def _daily_operation(db, user_id, key):
 
 def free_pool_cards(db, config, cards=None):
     entries = config["entries"]
-    collectible = collectible_pack_card
+    season = WINTER_SEASON if config.get("kind") == WINTER_PACK_KIND else None
+    def collectible(card):
+        return collectible_pack_card(card, season=season, has_artwork=sizes[card.id] > 0 if sizes is not None else None)
+
+    sizes = None
     if cards is None:
         # Check publication and artwork without transferring each image BLOB.
         rows = db.execute(select(ArchiveCard, func.length(ArchiveCard.image_data)).where(
@@ -573,7 +585,6 @@ def free_pool_cards(db, config, cards=None):
         for card, size in rows:
             cards[card.id] = card
             sizes[card.id] = size or 0
-        collectible = lambda card: collectible_pack_card(card, has_artwork=sizes[card.id] > 0)
     if config.get("rule_version") == pack_rules.RULE_VERSION:
         return cards if ready_v2_pool(db, entries, cards, collectible=collectible) else None
     if ready_pool(entries, cards, collectible=collectible) and all(
@@ -586,7 +597,7 @@ def free_pool_cards(db, config, cards=None):
 def _daily_pool(db, *, lock=False, metadata_only=False):
     # Prefer the existing introductory release; otherwise use the oldest active
     # release. Skip unavailable releases rather than consuming the entitlement.
-    statement = select(ArchivePack).where(ArchivePack.active.is_(True)).order_by(
+    statement = select(ArchivePack).where(ArchivePack.active.is_(True), ArchivePack.season.is_(None)).order_by(
         ArchivePack.starter.desc(), ArchivePack.created_at, ArchivePack.id)
     if lock:
         statement = statement.with_for_update().execution_options(populate_existing=True)
@@ -674,6 +685,7 @@ def free_pack_items(db, operation, version, cards, *, protect):
     return [{**item, **draw} for item, (_, draw) in zip(items, draws)], {
         "id": version.pack_id, "title": config["title"], "revision": version.revision,
         "price": 0, "draws": config["draws"], "odds": odds,
+        **({"kind": WINTER_PACK_KIND} if config.get("kind") == WINTER_PACK_KIND else {}),
     }
 
 
