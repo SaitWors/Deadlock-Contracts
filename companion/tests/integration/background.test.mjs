@@ -100,6 +100,17 @@ test('dock restores the last display and focuses desktop while game transitions 
   assert.equal(hotkey.gameId, 24482)
   assert.equal(hotkey.virtualKey, 112)
   assert.equal(snapshot.hotkey_binding, 'Ctrl+F1')
+
+  assert.equal(api.getSnapshot().overlay_auto_hide_ms, 10000)
+  api.setOverlayAutoHide(0)
+  assert.equal(api.getSnapshot().overlay_auto_hide_ms, 0)
+
+  events.length = 0
+  const small = {...tertiary, width: 1280, height: 720}
+  displayList = [small, secondary, primary]
+  window.monitorId = small.id
+  await api.showDesktop({ placement: 'game', gameInfo: { monitorHandle: secondary.handle }, focus: false })
+  assert.deepEqual(events, [['move', 360, 190], ['front', 'desktop-id', false]])
 })
 
 test('menu/game stop cannot synthesize final', () => {

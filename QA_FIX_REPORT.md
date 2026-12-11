@@ -26,3 +26,14 @@ On 20 November 2026 the public site reported web `0.10.1-alpha.12`, minimum Comp
 ## Runtime evidence
 
 Windows had two connected 1920×1080 displays and Overwolf Developers `0.317.0.16`. Overwolf opened its existing unpacked `alpha.20`. It rejected installation of the local `alpha.21` QA OPK as an unverified version. The local PostgreSQL HTTP smoke used a development account and verified browser approval, concurrent claim, an `alpha.20` credential upgrading to `alpha.21`, three-contract lock and retry, bootstrap and revocation. Real Steam authentication, live ad creative rendering and native uninstall acceptance remain release gates.
+
+## Candidate 0.5.2-alpha.22
+
+The candidate uses Overwolf manifest `0.5.2.22`. The original findings and evidence above refer to `0.5.2.8` and the earlier remediation. Use the status column in [OVERWOLF_RELEASE_CHECKLIST.md](OVERWOLF_RELEASE_CHECKLIST.md) for the current candidate.
+
+| Area | Local verification | Native status |
+| --- | --- | --- |
+| Studio Plus geometry | PASS with a stub Ads SDK in Edge. The fixed 400×60 slot fit at 900×620. Both slots fit at 1440×620. The larger slot stayed hidden at 1439×620 and 1440×360. Scrolling the Contracts view did not move either slot. | OW-11 NOT RUN. Capture the official creatives with native DPI and verify that the click targets and controls remain usable. |
+| Ads lifecycle | PASS with simulated Overwolf events. In-app hiding pauses existing instances, native hiding or minimization and feature revocation close them. Late SDK callbacks, no-fill, invalid geometry and bounded load and constructor retries are covered. Copy Report includes SDK and slot status without tracking identifiers. | OW-11 and OW-12 NOT RUN. Verify actual minimization, no-fill, test-mode rendering and reappearance in Overwolf. |
+| Package isolation | PASS. The ordinary bundle contains the production-origin OPK. The standalone QA OPK pins staging in metadata and CSP and configures the official test-creative flag before SDK load. The verifier rejects the QA script in an ordinary package. | A verified test-channel install is pending. |
+| Reviewer access | On 12 December 2026 the public backend reported Companion ads disabled and reviewer gateway disabled. The public pairing and uninstall pages returned HTTP 200. The staging QA host returned NXDOMAIN from public DNS. | A reachable isolated backend, authorized Steam test account and a verified Overwolf test-channel package are needed to run the acceptance checklist. |

@@ -13,6 +13,7 @@
   const QUEUE_MAX_ITEMS = 200
   const QUEUE_MAX_BYTES = 1_000_000
   const DEAD_LETTER_MAX_ITEMS = 20
+  const MATCH_RECEIPT_LIMIT = 12
   const MAX_RETRIES = 8
   const CRITICAL = new Set(['match_started', 'match_ended'])
 
@@ -44,9 +45,46 @@
     return `${sessionKey(payload)}:event:${String(eventType)}:schema:${schemaVersion}`
   }
 
+  function safeFailure(error) {
+    const status = Number(error?.status)
+    if (status === 401) return 'ACCOUNT_REQUIRED'
+    if (status === 426) return 'UPDATE_REQUIRED'
+    if (status === 429) return 'RATE_LIMITED'
+    if (status >= 500) return 'SERVER_UNAVAILABLE'
+    if (error?.code === 'NETWORK_ERROR' || error?.code === 'REQUEST_TIMEOUT') return 'NETWORK'
+    if (error?.code === 'PREREQUISITE_REJECTED') return 'PREREQUISITE_REJECTED'
+    return error ? 'UPLOAD_FAILED' : null
+  }
+
+  function matchRow(item) {
+    const payload = item?.payload
+    const matchId = String(payload?.match_id || '')
+    const owner = String(payload?.steam_id64 || '')
+    if (item?.event_type !== 'match_ended' || !/^\d{1,20}$/.test(matchId) || !/^\d{17}$/.test(owner)) return null
+    const status = {
+      PENDING: 'SAVED', IN_FLIGHT: 'SENDING', RETRY_WAIT: 'RETRY_WAIT',
+      ACKNOWLEDGED: 'RECORDED', DEAD_LETTER: 'FAILED',
+    }[item.state]
+    if (!status) return null
+    const requestId = item.ack?.request_id || item.last_error?.request_id || item.last_error?.error?.request_id
+    return {
+      owner, match_id: matchId, status,
+      mode: payload.game_match_mode || null,
+      started_at: payload.session_started_at || null,
+      ended_at: payload.session_ended_at || payload.observed_at || null,
+      observed_at: item.created_at || null,
+      saved_at: status === 'RECORDED' || item.attempts > 0 ? item.created_at || null : null,
+      accepted_at: item.ack?.server_time || null,
+      retry_at: status === 'RETRY_WAIT' ? item.next_attempt_at || null : null,
+      request_id: /^[a-f0-9]{24}$/.test(requestId || '') ? requestId : null,
+      diagnostics: {status_code: status === 'RECORDED' ? null : safeFailure(item.last_error?.error || item.last_error)},
+    }
+  }
+
   function createUploadQueue({ items = [], deadLetter = [], now = Date.now, random = Math.random } = {}) {
     let queue = Array.isArray(items) ? items.map(item => ({ ...item })) : []
     let rejected = Array.isArray(deadLetter) ? deadLetter.map(item => ({ ...item })) : []
+    let receipts = []
     const inFlight = new Set()
     let serial = 0
 
@@ -55,6 +93,7 @@
         schema_version: 3,
         items: queue.map(item => ({ ...item })),
         dead_letter: rejected.map(item => ({ ...item })),
+        match_receipts: receipts.map(item => ({ ...item })),
       }
     }
     function totals() {
@@ -156,6 +195,11 @@
       item.acknowledged_at = new Date(now()).toISOString()
       item.ack = meta
       inFlight.delete(item.idempotency_key)
+      const row = matchRow(item)
+      if (row) {
+        receipts = receipts.filter(prior => prior.match_id !== row.match_id || prior.owner !== row.owner)
+        receipts = [row, ...receipts].slice(0, MATCH_RECEIPT_LIMIT)
+      }
       return true
     }
     function deadLetterItem(id, reason = {}) {
@@ -183,7 +227,9 @@
       }
       if (item.attempts >= MAX_RETRIES) return deadLetterItem(id, { code: 'MAX_RETRIES', error: item.last_error })
       item.state = ITEM_STATE.RETRY_WAIT
-      item.next_attempt_at = new Date(now() + retryDelayMs(item.attempts, random)).toISOString()
+      const wait = Number(error.retryAfter)
+      const delay = Number.isFinite(wait) && wait > 0 ? Math.min(wait * 1000, 3600000) : 0
+      item.next_attempt_at = new Date(now() + Math.max(delay, retryDelayMs(item.attempts, random))).toISOString()
       return { ok: true, item: { ...item } }
     }
     function removeAcknowledged() { queue = queue.filter(item => item.state !== ITEM_STATE.ACKNOWLEDGED) }
@@ -212,7 +258,10 @@
     function clear({ deadLetters = false } = {}) {
       queue = []
       inFlight.clear()
-      if (deadLetters) rejected = []
+      if (deadLetters) {
+        rejected = []
+        receipts = []
+      }
     }
     function replace(data = {}) {
       inFlight.clear()
@@ -249,7 +298,21 @@
       }
       queue = restored
       rejected = restoredDead.slice(-DEAD_LETTER_MAX_ITEMS)
+      receipts = Array.isArray(data.match_receipts) ? data.match_receipts.slice(0, MATCH_RECEIPT_LIMIT) : []
       return snapshot()
+    }
+
+    function trackerRows(owner) {
+      if (!owner) return []
+      const rows = new Map()
+      for (const row of [...receipts, ...queue.map(matchRow), ...rejected.map(matchRow)]) {
+        if (row?.owner !== owner || rows.has(row.match_id)) continue
+        const {owner: ignored, ...publicRow} = row
+        rows.set(row.match_id, publicRow)
+      }
+      return [...rows.values()]
+        .sort((a, b) => Date.parse(b.ended_at || b.observed_at) - Date.parse(a.ended_at || a.observed_at))
+        .slice(0, MATCH_RECEIPT_LIMIT)
     }
 
     return {
@@ -268,6 +331,7 @@
       replace,
       snapshot,
       totals,
+      trackerRows,
     }
   }
 

@@ -1,16 +1,16 @@
 # Companion QA deployment notes
 
-The public website currently serves the legacy pairing-code routes and web version `0.10.1-alpha.12`. The candidate uses the same heartbeat and bootstrap v1 wire contracts. The new browser pairing and uninstall survey require the backend in this PR. A release version string alone cannot verify the deployed commit.
+On 12 December 2026 the public website reported web version `0.10.1-alpha.12`, minimum Companion `0.5.2-alpha.18`, and disabled ads. `/pair` and `/companion/uninstall` returned HTTP 200. Verify the deployed backend commit and authorized test account behavior before native QA.
 
 ## Staging
 
-1. Use an isolated database, Redis, session secret and Steam access configuration. Provision `https://qa.deadlock-contracts.online` if this QA build must be reachable by Overwolf testers. Keep the production project and storage separate. Apply the migrations with `python -m app.migrate` and verify `python -m alembic current --check-heads` reports `0026`.
+1. Use an isolated database, Redis, session secret and Steam access configuration. Provision `https://qa.deadlock-contracts.online` and verify DNS, TLS and `/api/ready` from a machine outside the staging environment. On 12 December 2026 public DNS returned NXDOMAIN for this host. Keep the production project and storage separate. Apply migrations with `python -m app.migrate` and verify `python -m alembic current --check-heads` against the checked-out backend.
 2. Set the environment values below on the stage. Confirm health and readiness, verify that `/pair` and `/companion/uninstall` return 200, and test both pairing methods with a Steam account that has access.
-3. Build the QA OPK in the `companion` directory with Node and the standard `zip` command available. It uses the alternate origin for the API, pairing page and uninstall survey.
+3. Build the QA OPK in the `companion` directory with Node and the standard `zip` command available. It uses the isolated origin for the API, pairing page and uninstall survey. It includes a test-only script that sets Overwolf’s official SDK test flag. Use a dedicated Windows profile to keep this setting separate from public installs.
 
    ```bash
    COMPANION_QA_ORIGIN=https://qa.deadlock-contracts.online npm run build:opk
-   npm run verify:opk -- dist/qa/Deadlock-Contracts-Companion-0.5.2-alpha.21-QA-standalone.opk
+   npm run verify:opk -- dist/qa/Deadlock-Contracts-Companion-0.5.2-alpha.22-QA-standalone.opk
    ```
 
    PowerShell equivalent:
@@ -18,11 +18,11 @@ The public website currently serves the legacy pairing-code routes and web versi
    ```powershell
    $env:COMPANION_QA_ORIGIN = 'https://qa.deadlock-contracts.online'
    npm run build:opk
-   npm run verify:opk -- dist/qa/Deadlock-Contracts-Companion-0.5.2-alpha.21-QA-standalone.opk
+   npm run verify:opk -- dist/qa/Deadlock-Contracts-Companion-0.5.2-alpha.22-QA-standalone.opk
    Remove-Item Env:COMPANION_QA_ORIGIN
    ```
 
-   Windows-only development can use `http://127.0.0.1:<port>` with a local web server and test account. Steam authentication on that local setup depends on Steam's callback configuration. The public candidate is built without this variable. The normal QA bundle always contains the production-origin package.
+   Windows-only development can use `http://127.0.0.1:<port>` with a local web server and test account. Steam authentication on that local setup depends on Steam's callback configuration. Omit this variable to build the public candidate. The normal QA bundle contains the production-origin OPK. Verify both files with `verify:opk` before sharing either package.
 4. Run all cases in [OVERWOLF_RELEASE_CHECKLIST.md](OVERWOLF_RELEASE_CHECKLIST.md). Use the staged ad flag alongside Overwolf's official test-creative control.
 
 | Environment value | Stage | Production rollout |
@@ -40,9 +40,9 @@ The public website currently serves the legacy pairing-code routes and web versi
 ## Approved rollout and rollback
 
 - Build and verify the backend image, then back up the database and record the current web and worker image tags, settings and Companion OPK download URL.
-- Apply migration `0026` before replacing the web or worker image. Smoke the version gate, browser and legacy pairing, bootstrap, board lock and uninstall survey. Keep the existing Companion minimum until the new build is verified and distributed.
+- Apply the checked-out revision’s migrations before replacing the web or worker image. Smoke the version gate, browser and legacy pairing, bootstrap, board lock and uninstall survey. Keep the existing Companion minimum until the new build is verified and distributed.
 - Publish the public release OPK and update the download URL only after the owner authorizes publication. Submit the matching OPK to Overwolf with the test evidence. Production ads remain off until both approvals are recorded.
-- To revert, restore the earlier web and worker images and previous download settings. The added table is compatible with the previous code and can stay in the database during rollback. Existing device rows and contract data are independent of it. Downgrading from `0026` to `0025` drops browser pairing sessions, so run that step only after reverting the application and closing any active review sessions.
+- To revert, restore the earlier web and worker images and previous download settings. Review migration compatibility against the specific rollback commit. Dropping the browser pairing table would discard outstanding browser links. Existing linked device rows are stored separately.
 ## Contract Relay Scheduler на Timeweb
 
 Команды запускаются оператором после слияния и проверок CI. Берите прежний каталог по метке работающего web-контейнера. Существующие тома, файлы секретов и конфигурация проекта используются повторно. Скрипт развёртывания делает резервную копию перед миграцией `0036`, которая добавляет признак категории для будущих наблюдений.

@@ -86,13 +86,33 @@ for (const relative of runtimeDirectories) {
 if (qaOrigin) {
   const metadataFile = path.join(staging, 'src/release-meta.js')
   const metadataSource = fs.readFileSync(metadataFile, 'utf8')
-  fs.writeFileSync(metadataFile, metadataSource.replace(
-    "serverOrigin: 'https://deadlock-contracts.online'",
-    `serverOrigin: ${JSON.stringify(qaOrigin)}`,
-  ))
-  const backgroundFile = path.join(staging, 'background.html')
-  const background = fs.readFileSync(backgroundFile, 'utf8')
-  fs.writeFileSync(backgroundFile, background.replace('https://deadlock-contracts.online', qaOrigin))
+  const publicOrigin = 'https://deadlock-contracts.online'
+  const originSetting = `serverOrigin: '${publicOrigin}'`
+  if (!metadataSource.includes(originSetting)) throw new Error('Public API origin setting is missing from release-meta.js')
+  fs.writeFileSync(metadataFile, metadataSource.replace(originSetting, `serverOrigin: ${JSON.stringify(qaOrigin)}`))
+  for (const relative of ['background.html', 'index.html']) {
+    const file = path.join(staging, relative)
+    const source = fs.readFileSync(file, 'utf8')
+    const cspOrigin = `connect-src 'self' ${publicOrigin}`
+    if (!source.includes(cspOrigin)) throw new Error(`Public API is missing from the CSP in ${relative}`)
+    let html = source.replace(cspOrigin, `connect-src 'self' ${qaOrigin}`)
+    if (relative === 'index.html') {
+      const adsEntry = '<script src="src/desktop-ads.js"></script>'
+      if (!html.includes(adsEntry)) throw new Error('Desktop Ads SDK loader is missing from index.html')
+      html = html.replace(adsEntry, `<script src="src/qa-test-ads.js"></script>\n  ${adsEntry}`)
+    }
+    fs.writeFileSync(file, html)
+  }
+  fs.writeFileSync(path.join(staging, 'src/qa-test-ads.js'), `if (typeof overwolf !== 'undefined') {
+  window.DCAdsQaReady = false
+  try {
+    localStorage.owAdTestAd = true
+    window.DCAdsQaReady = localStorage.getItem('owAdTestAd') === 'true'
+  } catch (error) {
+    console.warn('Overwolf QA test ad mode unavailable', error)
+  }
+}
+`)
 }
 
 normalizeArchiveTree(staging)

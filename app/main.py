@@ -36,6 +36,12 @@ from .personal_progress import router as personal_progress_router
 from .foundation_banner import router as foundation_banner_router
 from .foundation_overview import router as foundation_overview_router
 from .services.personal_progress import build_personal_progress
+from .services.match_tracker import (
+    MATCH_TRACKER_MIN_VERSION,
+    recent_tracked_matches,
+    recover_tracked_match,
+    tracker_request_id,
+)
 from .services.achievements import achievement_collection, awarded_contract_filter
 from .services.bureaus import leave_for_account_deletion, profile_bureau
 from .models import (
@@ -1722,7 +1728,9 @@ def _history_cases(
     return cases
 
 
-def _desktop_bootstrap_payload(db: Session, owner: User, device: CompanionDevice, history_limit: int = 60) -> dict[str, Any]:
+def _desktop_bootstrap_payload(
+    db: Session, owner: User, device: CompanionDevice, history_limit: int = 60, request_id: str | None = None,
+) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     board_models = ensure_daily_boards(db, owner)
     boards = []
@@ -1781,6 +1789,10 @@ def _desktop_bootstrap_payload(db: Session, owner: User, device: CompanionDevice
             "minimum_companion_version": settings.companion_minimum_version or None,
         },
     }
+    if companion_version_supported(device.version, MATCH_TRACKER_MIN_VERSION):
+        desktop_features.append("match_tracker_v1")
+        payload["match_tracker"] = recent_tracked_matches(db, owner, now, request_id)
+
     if (
         settings.announcements_enabled
         and settings.announcements_companion_enabled
@@ -1977,7 +1989,21 @@ def desktop_bootstrap(
 ) -> dict:
     device, owner = _desktop_context(request, db)
     response.headers["Cache-Control"] = "private, no-store"
-    return _desktop_bootstrap_payload(db, owner, device, history_limit)
+    return _desktop_bootstrap_payload(db, owner, device, history_limit, getattr(request.state, "request_id", None))
+
+
+@app.post("/api/desktop/v1/matches/{match_id}/recover")
+def desktop_match_recover(
+    match_id: int, request: Request, response: Response, db: Session = Depends(get_db),
+) -> dict:
+    _, owner = _desktop_context(request, db)
+    if not 0 < match_id <= 9_223_372_036_854_775_807:
+        raise HTTPException(422, "Invalid Match ID")
+    response.headers["Cache-Control"] = "private, no-store"
+    return {
+        **recover_tracked_match(db, owner, match_id, datetime.now(timezone.utc)),
+        "request_id": tracker_request_id(getattr(request.state, "request_id", None)),
+    }
 
 
 @app.post("/api/desktop/v1/boards/lock")
@@ -2124,6 +2150,7 @@ def companion_heartbeat(payload: CompanionHeartbeatRequest, request: Request, db
         match_outcome_event_match_id=payload.match_outcome_event_match_id,
         event_type=payload.event_type,
         client_event_id=payload.client_event_id,
+        request_id=tracker_request_id(getattr(request.state, "request_id", None)),
     )
     return {
         "ok": True,

@@ -24,6 +24,34 @@ test('causal key remains stable when match id changes unknown to known', () => {
   assert.equal(Q.sessionKey(payload('a', 123, 'match_ended', 2)), 'session:a')
 })
 
+test('tracker keeps an accepted receipt across restart and scopes it to its owner', () => {
+  const owner = '76561198000000001'
+  let now = Date.parse('2026-12-12T10:00:00Z')
+  const first = Q.createUploadQueue({now: () => now, random: () => 0})
+  const {item} = first.enqueue({...payload('tracker', 123, 'match_ended', 1), steam_id64: owner})
+  first.markInFlight(item.id)
+  first.retry(item.id, {status: 429, retryAfter: 75, message: 'private upstream detail'})
+  assert.equal(first.trackerRows(owner)[0].diagnostics.status_code, 'RATE_LIMITED')
+  assert.equal(first.trackerRows(owner)[0].retry_at, new Date(now + 75000).toISOString())
+  assert.equal(first.nextDue(), null)
+  assert.doesNotMatch(JSON.stringify(first.trackerRows(owner)), /private upstream detail|76561198/)
+
+  now += 75000
+  assert.equal(first.nextDue().idempotency_key, item.idempotency_key)
+  first.markInFlight(item.id)
+  first.acknowledge(item.id, {server_time: new Date(now).toISOString(), request_id: '0123456789abcdef01234567'})
+  first.removeAcknowledged()
+  const restored = Q.createUploadQueue()
+  restored.replace(first.snapshot())
+  assert.equal(restored.totals().items, 0)
+  assert.deepEqual(restored.trackerRows('76561198000000002'), [])
+  const [receipt] = restored.trackerRows(owner)
+  assert.equal(receipt.status, 'RECORDED')
+  assert.equal(receipt.request_id, '0123456789abcdef01234567')
+  assert.equal(receipt.retry_at, null)
+  assert.equal(receipt.diagnostics.status_code, null)
+})
+
 test('causal-offline-order keeps known final behind unknown-id start', () => {
   let now = 1
   const q = Q.createUploadQueue({now: () => now})

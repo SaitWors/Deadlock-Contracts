@@ -170,6 +170,8 @@ def _rate_rule(path: str) -> tuple[str, int, int] | None:
         return "companion-pairing", 20, 600
     if path == "/api/companion/heartbeat":
         return "companion-heartbeat", 180, 60
+    if path.startswith("/api/desktop/v1/matches/") and path.endswith("/recover"):
+        return "companion-recovery", 10, 60
     if path.startswith("/api/desktop/v1/"):
         return "companion-desktop", 240, 60
     if path.startswith("/api/internal/relay/"):
