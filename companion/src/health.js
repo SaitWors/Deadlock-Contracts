@@ -16,11 +16,14 @@
     function patch(channel, value={}) { state[channel]={...state[channel],...value,updated_at:new Date().toISOString()}; return state[channel] }
     function success(channel, extra={}) { return patch(channel,{status:'OK',code:null,message:null,last_success_at:new Date().toISOString(),...extra}) }
     function report(channel, code, message, extra={}) { return patch(channel,{code:code||null,message:message?String(message):null,...extra}) }
-    function gepFreshness({gameRunning,matchConfirmed,lastClockAt,featuresReady,paused=false,now=Date.now()}) {
+    function gepFreshness({gameRunning,matchConfirmed,lastClockAt,lastSignalAt,featuresReady,paused=false,now=Date.now()}) {
+      if(!gameRunning){ patch('gep',{status:'STARTING',code:null,message:null,attempts:0,age_ms:null,last_clock_at:null}); return state.gep }
       if(!featuresReady){ patch('gep',{status:'UNAVAILABLE',age_ms:null}); return state.gep }
-      if(!gameRunning || !matchConfirmed){ patch('gep',{status:gameRunning?'NO_MATCH':'STARTING',age_ms:null}); return state.gep }
+      if(!matchConfirmed){ patch('gep',{status:'NO_MATCH',age_ms:null}); return state.gep }
       if(paused){ patch('gep',{status:'PAUSED',age_ms:lastClockAt?Math.max(0,now-Date.parse(lastClockAt)):null}); return state.gep }
-      const age=lastClockAt?Math.max(0,now-Date.parse(lastClockAt)):Infinity
+      const clockAge=lastClockAt?Math.max(0,now-Date.parse(lastClockAt)):Infinity
+      const signalAge=Number.isFinite(lastSignalAt)?Math.max(0,now-lastSignalAt):Infinity
+      const age=Math.min(clockAge,signalAge)
       patch('gep',{status:age<=5000?'LIVE':age<=15000?'LAGGING':'STALE',age_ms:Number.isFinite(age)?age:null,last_clock_at:lastClockAt||null})
       return state.gep
     }

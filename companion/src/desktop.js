@@ -31,6 +31,7 @@
   let productSignature = ''
   let liveSignature = ''
   let announcementSignature = ''
+  let trackerSignature = ''
   let announcementReturnFocus = null
   let modalResolve = null
   let modalReturnFocus = null
@@ -243,6 +244,7 @@
     busy = !!value
     $('workspace').classList.toggle('busy', busy)
     all('#view-contracts button, #view-settings button, #hqConnectionBtn').forEach(button => { button.disabled = busy || button.dataset.baseDisabled === '1' })
+    $('trackerRetry').disabled = busy || !snapshot.paired
     syncDesktopAdSlot()
   }
 
@@ -265,12 +267,14 @@
       || !!document.querySelector('.desktop-announcement')
       || !$('offlineBar')?.hidden
 
-    const eligible = !PREVIEW && !busy && !!snapshot.paired
-      && product?.status === 'ONLINE' && !product.stale && populated
-      && product.server_features?.includes('desktop_ads_v1') === true
-      && ftueIsClosed && modalIsClosed && !noticesVisible
-      && navigator.onLine !== false && isSafeDesktopAdMoment()
-    window.DCDesktopAds?.setEligible(eligible)
+    const enabled = !PREVIEW && !!snapshot.paired && product?.server_features?.includes('desktop_ads_v1') === true
+    const reason = !enabled ? 'unconfigured'
+      : product.status !== 'ONLINE' || product.stale || navigator.onLine === false ? 'player-offline'
+      : !populated ? 'view-ineligible'
+      : busy || !ftueIsClosed || !modalIsClosed || noticesVisible ? 'view-obscured'
+      : !isSafeDesktopAdMoment() ? 'game-active-or-unknown'
+      : null
+    window.DCDesktopAds?.setEligible(reason === null, enabled, reason)
   }
 
   function setView(name) {
@@ -416,24 +420,23 @@
     const evidence = snapshot.evidence || {}
     const game = !!snapshot.game_running
     const gepStatus = String(snapshot.health?.gep?.status || '')
-    const gepReady = game && ['LIVE','LAGGING','NO_MATCH','PAUSED'].includes(gepStatus)
     const accountSteam = String(snapshot.account?.steam_id64 || snapshot.product?.account?.steam_id64 || '')
     const identity = snapshot.steam_id64 && accountSteam ? String(snapshot.steam_id64) === accountSteam : null
 
     renderSystemStatus()
     setText('hqGame', game ? t('running') : t('notRunning'))
     setText('hqPhase', `${ui('Phase', 'Фаза')}: ${snapshot.phase_display || snapshot.phase || '—'}`)
-    setText('hqGep', gepReady ? t('online') : t('waiting'))
+    setText('hqGep', game ? gepStatusLabel(gepStatus) : t('waiting'))
     setText('hqGepVersion', `${ui('Version', 'Версия')}: ${snapshot.gep_version || '—'}`)
-    setText('hqIdentity', identity === true ? t('verified') : identity === false ? t('mismatch') : t('waiting'))
+    setText('hqIdentity', identity === true ? ui('MATCHED', 'СОВПАДАЕТ') : identity === false ? t('mismatch') : t('waiting'))
     setText('hqSteam', `Steam: ${snapshot.steam_id_masked || '—'}`)
     setText('hqServer', snapshot.paired ? statusLabel(product.status) : t('unpaired'))
     setText('hqServerTime', `${product.stale ? `${t('staleCache')} · ` : ''}${t('updated')}: ${formatRelativeSync(product.loaded_at)}`)
     setText('hqConnectionBtn', snapshot.paired ? t('connectionSettings') : t('pairNow'))
 
-    const gepProblem = ['STALE','UNAVAILABLE'].includes(gepStatus)
+    const gepProblem = game && ['STALE','DEGRADED','RECOVERING','UNAVAILABLE'].includes(gepStatus)
     $('gepAlert').hidden = !gepProblem
-    if (gepProblem) setText('gepAlertText', snapshot.health?.gep?.message || ui('Live data is stale or unavailable. Final server verification remains authoritative.', 'Live-данные устарели или недоступны. Финальная серверная проверка остаётся источником истины.'))
+    if (gepProblem) setText('gepAlertText', t(gepStatus === 'RECOVERING' ? 'gepRecoveringMessage' : 'gepInterruptedMessage'))
 
     setText('activeMatchTitle', game ? (snapshot.match_id ? `${ui('MATCH', 'МАТЧ')} #${snapshot.match_id}` : ui('DEADLOCK DETECTED', 'DEADLOCK ОБНАРУЖЕН')) : ui('WAITING FOR DEADLOCK', 'ОЖИДАНИЕ DEADLOCK'))
     setText('activeSession', snapshot.lifecycle?.session?.session_id ? ui('ACTIVE SESSION', 'АКТИВНАЯ СЕССИЯ') : ui('NO SESSION', 'НЕТ СЕССИИ'))
@@ -447,6 +450,14 @@
     setText('statClock', formatClock(snapshot.match_clock_s))
     renderActiveCase()
     renderSettings()
+  }
+  function gepStatusLabel(status) {
+    if (status === 'RECOVERING') return t('gepRecovering')
+    if (status === 'UNAVAILABLE') return t('gepUnavailable')
+    if (['LAGGING','DEGRADED','STALE'].includes(status)) return t('degraded')
+    if (status === 'PAUSED') return t('gepPaused')
+    if (['LIVE','NO_MATCH'].includes(status)) return t('gepReady')
+    return t('waiting')
   }
 
   function emptyState(title, body, action = null, compact = false) {
@@ -475,6 +486,65 @@
     const title = options[0] ? optionTitle(options[0]) : t('activeCase')
     const extra = Math.max(0, options.length - 1)
     $('hqCaseStrip').innerHTML = `<button class="case-strip-card" type="button" data-view-target="active"><span>${escapeHtml(Product.modeLabel(active.game_match_mode))}</span><h3>${escapeHtml(title)}${extra ? ` +${extra}` : ''}</h3><small>${escapeHtml(statusLabel(active.status))}</small><b>${escapeHtml(`${t('attempt')} ${active.current_attempt || 1}/${active.max_attempts}`)}</b></button>`
+  }
+
+  function renderMatchTracker() {
+    const records = Product.matchTrackerRows(snapshot)
+    const product = snapshot.product
+    const auth = snapshot.health?.auth
+    const backend = snapshot.health?.backend
+    const notice = ['EXPIRED', 'STORAGE_INVALID'].includes(auth?.status) ? 'tracker.reconnect'
+      : !snapshot.paired ? 'tracker.connect'
+        : backend?.status === 'OFFLINE' ? 'tracker.offline'
+          : snapshot.mode?.state === 'UNSUPPORTED' ? 'tracker.unsupported'
+            : product.stale ? 'tracker.cached'
+              : records.length ? null : 'tracker.empty'
+    setText('trackerNotice', notice ? t(notice) : '')
+    $('trackerRetry').disabled = busy || !snapshot.paired
+    const signature = JSON.stringify([records, language(), product.stale])
+    if (signature === trackerSignature) return
+    trackerSignature = signature
+    const list = $('trackerMatches')
+    const expanded = new Set([...list.querySelectorAll('details[open]')].map(entry => entry.dataset.matchId))
+    const focused = document.activeElement?.closest?.('.tracker-row')
+    const focusedAction = document.activeElement?.dataset?.trackerAction
+    list.innerHTML = records.map(match => {
+      const badge = match.status === 'PROCESSING' && match.diagnostics.status_code === 'WAITING_FOR_PROVIDER'
+        ? t('tracker.waitingMetadata') : t(`tracker.state.${match.status}`)
+      const moment = match.ended_at || match.started_at || match.observed_at || match.detected_at
+      const tags = [match.mode && Product.modeLabel(match.mode, language()),
+        match.hero_id && `${t('tracker.hero')} #${match.hero_id}`, moment && formatDateTime(moment)].filter(Boolean)
+      const timeline = [
+        ['tracker.detectedAt', match.detected_at || match.started_at], ['tracker.endedAt', match.ended_at],
+        ['tracker.savedAt', match.saved_at], ['tracker.acceptedAt', match.accepted_at],
+        ['tracker.metadataAt', match.diagnostics.metadata_observed_at],
+        ['tracker.updatedAt', match.observed_at], ['tracker.retryAt', match.retry_at],
+      ].filter(([, value]) => value).map(([label, at]) => `<dt>${escapeHtml(t(label))}</dt><dd>${escapeHtml(formatDateTime(at))}</dd>`).join('')
+      const result = match.contract_result
+      const settled = [
+        match.outcome && t(`tracker.outcome.${match.outcome}`),
+        result?.completed > 0 && `${t('completed')} ${result.completed}`,
+        result?.failed > 0 && `${t('failed')} ${result.failed}`,
+        result?.under_review > 0 && `${t('tracker.review')} ${result.under_review}`,
+        match.xp !== null && `+${formatNumber(match.xp)} XP`,
+      ].filter(Boolean).join(' · ')
+      const reason = match.diagnostics.status_code ? t(`tracker.reason.${match.diagnostics.status_code}`) : ''
+      return `<details class="tracker-row" data-match-id="${match.match_id}"${expanded.has(match.match_id) ? ' open' : ''}>
+        <summary><b>${escapeHtml(t('tracker.match'))} #${match.match_id}</b><span>${escapeHtml(tags.join(' · '))}</span><b class="outline-badge">${escapeHtml(badge)}</b></summary>
+        ${settled ? `<p>${escapeHtml(settled)}</p>` : ''}
+        ${reason ? `<p>${escapeHtml(reason)}</p>` : ''}
+        ${timeline ? `<dl class="tracker-times">${timeline}</dl>` : ''}
+        <div class="tracker-actions">
+          ${match.can_recover && !product.stale ? `<button class="text-btn" type="button" data-tracker-action="recover">${escapeHtml(t('tracker.recover'))}</button>` : ''}
+          <button class="text-btn" type="button" data-tracker-action="export">${escapeHtml(t('tracker.export'))}</button>
+        </div></details>`
+    }).join('')
+    if (focused && list.contains(document.activeElement) === false) {
+      const replacement = [...list.querySelectorAll('details')].find(row => row.dataset.matchId === focused.dataset.matchId)
+      const action = [...(replacement?.querySelectorAll('button') || [])].find(button => button.dataset.trackerAction === focusedAction)
+      const target = action || replacement?.querySelector('summary')
+      target?.focus()
+    }
   }
 
   function renderModeTabs(rootId, selectedMode, casesOnly = false) {
@@ -910,7 +980,7 @@
     const queue = healthSource.queue || {status:'OK',count:0,rejected:0}
     const healthCards = [
       {key:'healthGame', status:gameState, code:null, meta:snapshot.game_state_observed_at || null, action:'settings', label:'healthOpenSettings'},
-      {key:'healthGep', status:healthSource.gep?.status || 'STARTING', code:healthSource.gep?.code, meta:healthSource.gep?.last_clock_at || healthSource.gep?.updated_at, action:'gep-retry', label:'healthRetry'},
+      {key:'healthGep', status:gepStatusLabel(gepStatus), code:healthSource.gep?.code, meta:healthSource.gep?.last_clock_at || healthSource.gep?.updated_at, action:'gep-retry', label:'healthRetry'},
       {key:'healthIdentity', status:secure.status !== 'OK' ? secure.status : auth.status, code:secure.code || auth.code, meta:auth.updated_at || secure.updated_at, action:snapshot.paired?'settings':'pair', label:snapshot.paired?'healthOpenSettings':'healthPair'},
       {key:'healthServer', status:healthSource.backend?.status || product.status || 'OFFLINE', code:healthSource.backend?.code, meta:healthSource.backend?.last_success_at || healthSource.backend?.updated_at, action:'sync', label:'healthRetry'},
       {key:'healthLocal', status:storage.status !== 'OK' ? storage.status : queue.status, code:storage.code || queue.code, meta:`${Number(queue.count||0)} queued / ${Number(queue.rejected||0)} rejected`, action:'export', label:'healthExport'},
@@ -985,6 +1055,7 @@
     }
     renderTelemetry()
     renderDesktopAnnouncements()
+    renderMatchTracker()
     const signature = JSON.stringify({ product: snapshot.product, paired: snapshot.paired, pair_link_hint: snapshot.pair_link_hint, pairing_error: snapshot.pairing_error, account: snapshot.account, lang: language(), game_running: snapshot.game_running, mode: Product.normalizeMode(snapshot.mode_display) })
     const nextLiveSignature = JSON.stringify({
       evidence_revision: Number(snapshot.evidence_revision || 0),
@@ -1272,6 +1343,23 @@
   }
 
   function bindActions() {
+    $('trackerRetry').addEventListener('click', () => void runAction(async () => (await call('syncNow')).snapshot))
+    $('matchTrackerHeading').closest('section').addEventListener('click', async event => {
+      const action = event.target.closest('[data-tracker-action]')?.dataset.trackerAction
+      const matchId = event.target.closest('[data-match-id]')?.dataset.matchId
+      if (action === 'status') openExternal(`${SERVER_ORIGIN}/status`)
+      if (action === 'support') openExternal(`${OFFICIAL_SITE}/support`)
+      if (action === 'recover') await runAction(async () => {
+        try { return await call('recoverMatch', matchId) }
+        catch (_) { throw new Error(t('tracker.recoveryFailed')) }
+      }, t('tracker.recoveryRequested'))
+      if (action === 'export') {
+        try {
+          await copyText(await call('trackerDiagnostics', matchId))
+          toast(t('reportCopied'))
+        } catch (_) { toast(t('actionFailed'), t('tracker.exportFailed'), 'error') }
+      }
+    })
     $('mcgBtn').addEventListener('click', () => openExternal(MCG_URL))
     $('hqConnectionBtn').addEventListener('click', () => {
       setView('settings')
@@ -1282,7 +1370,7 @@
       if (!action) return
       if (action === 'pair' || action === 'settings') return setView('settings')
       if (action === 'sync') return void runAction(() => call('syncNow'), t('syncComplete'))
-      if (action === 'gep-retry') return void call('checkEventStatus', {force:true}).then(() => refresh()).catch(error => toast(t('actionFailed'), error?.message || String(error), 'error'))
+      if (action === 'gep-retry') return void call('retryGep').then(() => refresh()).catch(error => toast(t('actionFailed'), error?.message || String(error), 'error'))
       if (action === 'export') return void call('exportPendingUploads').then(text => copyText(text)).then(() => toast(ui('Pending uploads copied.', 'Очередь скопирована.'))).catch(error => toast(t('actionFailed'), error?.message || String(error), 'error'))
     })
     $('pairSiteBtn').addEventListener('click', openBrowserPairing)
@@ -1329,7 +1417,12 @@
       return await call('getSnapshot')
     }, ui('Overlay auto-hide updated.', 'Автоскрытие оверлея обновлено.'))))
     $('reportBtn').addEventListener('click', async () => {
-      try { await copyText(await call('diagnosticsText')); toast(t('reportCopied')) } catch (error) { toast(t('actionFailed'), error?.message || String(error), 'error') }
+      try {
+        const report = await call('diagnosticsText')
+        const ads = window.DCDesktopAds?.diagnostics()
+        await copyText(ads ? `${report}\nDesktop ads: ${JSON.stringify(ads)}` : report)
+        toast(t('reportCopied'))
+      } catch (error) { toast(t('actionFailed'), error?.message || String(error), 'error') }
     })
     $('updateBtn').addEventListener('click', () => {
       setText('updateState', t('update.CHECKING') || 'CHECKING')

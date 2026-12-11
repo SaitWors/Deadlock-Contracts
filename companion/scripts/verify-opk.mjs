@@ -36,6 +36,18 @@ function extract(entry){
   throw new Error(`unsupported compression method ${entry.method} for ${entry.name}`)
 }
 if (entries.some(entry => entry.name.endsWith('/manifest.json'))) errors.push('multiple application roots in OPK')
+const qaAdsEntry = entries.find(entry => entry.name === 'src/qa-test-ads.js')
+const desktopEntry = entries.find(entry => entry.name === 'index.html')
+const desktopHtml = desktopEntry ? extract(desktopEntry).toString('utf8') : ''
+const qaAdsLink = desktopHtml.indexOf('src/qa-test-ads.js')
+if (path.basename(file).endsWith('-QA-standalone.opk')) {
+  if (!qaAdsEntry || qaAdsLink < 0 || qaAdsLink >= desktopHtml.indexOf('src/desktop-ads.js')
+      || !extract(qaAdsEntry).toString('utf8').includes('localStorage.owAdTestAd = true')) {
+    errors.push('isolated QA package is missing the test ad setup before the SDK loader')
+  }
+} else if (qaAdsEntry || qaAdsLink >= 0) {
+  errors.push('test ad setup found in the regular package')
+}
 const manifestEntry=entries.find(e=>e.name==='manifest.json')
 if(manifestEntry){
   let manifest

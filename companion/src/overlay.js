@@ -160,7 +160,7 @@
 
     const gameState = String(dto.health?.game || 'NO_GAME')
     const gepStatus = String(dto.health?.gep || 'STARTING')
-    const stale = ['STALE', 'UNAVAILABLE'].includes(gepStatus)
+    const stale = ['STALE', 'DEGRADED', 'RECOVERING', 'UNAVAILABLE'].includes(gepStatus)
     const backendBad = ['OFFLINE', 'DEGRADED'].includes(String(dto.health?.backend || ''))
     $('overlayState').className = stale || backendBad ? 'warn' : gameState === 'MATCH' ? 'live' : ''
     $('overlayState').textContent = stale ? `◐ ${gepStatus}` : gameState === 'MATCH' ? '● LIVE' : ui('○ STANDBY', '○ ОЖИДАНИЕ')

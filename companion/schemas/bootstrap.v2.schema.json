@@ -22,6 +22,16 @@
       "properties": {"items": {"type": "array"}},
       "additionalProperties": true
     },
+    "match_tracker": {
+      "description": "Optional owner-scoped recent matches, exposed to alpha.22 and later.",
+      "type": "object",
+      "required": ["updated_at", "request_id", "items"],
+      "properties": {
+        "updated_at": {"type": "string", "format": "date-time"},
+        "request_id": {"$ref": "#/$defs/trackerRequestId"},
+        "items": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/trackedMatch"}}
+      }
+    },
     "announcements": {
       "type": "array",
       "maxItems": 5,
@@ -34,6 +44,48 @@
     }
   },
   "$defs": {
+    "trackerRequestId": {"type": ["string", "null"], "pattern": "^[a-f0-9]{24}$"},
+    "trackerTime": {"type": ["string", "null"], "format": "date-time"},
+    "trackedMatch": {
+      "type": "object",
+      "required": ["match_id", "mode", "status", "source", "hero_id", "started_at", "ended_at", "detected_at", "accepted_at", "observed_at", "retry_at", "can_recover", "outcome", "contract_result", "xp", "request_id", "diagnostics"],
+      "properties": {
+        "match_id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+        "mode": {"enum": ["STANDARD", "RANKED", "STREET_BRAWL", "UNKNOWN", null]},
+        "status": {"enum": ["MATCH_ENDED", "RECORDED", "PROCESSING", "PROVIDER_VERIFIED", "REWARDED", "NO_CONTRACT", "REVIEW_REQUIRED", "FAILED"]},
+        "source": {"enum": ["OVERWOLF_GEP", "DEADLOCK_API", "CONTRACT_RELAY", "UNKNOWN"]},
+        "hero_id": {"type": ["integer", "null"], "minimum": 0},
+        "started_at": {"$ref": "#/$defs/trackerTime"},
+        "ended_at": {"$ref": "#/$defs/trackerTime"},
+        "detected_at": {"$ref": "#/$defs/trackerTime"},
+        "accepted_at": {"$ref": "#/$defs/trackerTime"},
+        "observed_at": {"$ref": "#/$defs/trackerTime"},
+        "retry_at": {"$ref": "#/$defs/trackerTime"},
+        "can_recover": {"type": "boolean"},
+        "outcome": {"enum": ["WIN", "LOSS", null]},
+        "xp": {"type": ["integer", "null"], "minimum": 0},
+        "request_id": {"$ref": "#/$defs/trackerRequestId"},
+        "contract_result": {
+          "type": ["object", "null"],
+          "required": ["completed", "failed", "under_review", "pending"],
+          "properties": {
+            "completed": {"type": "integer", "minimum": 0},
+            "failed": {"type": "integer", "minimum": 0},
+            "under_review": {"type": "integer", "minimum": 0},
+            "pending": {"type": "integer", "minimum": 0}
+          }
+        },
+        "diagnostics": {
+          "type": "object",
+          "required": ["status_code", "provider_attempts", "metadata_observed_at"],
+          "properties": {
+            "status_code": {"type": ["string", "null"]},
+            "provider_attempts": {"type": ["integer", "null"], "minimum": 0},
+            "metadata_observed_at": {"$ref": "#/$defs/trackerTime"}
+          }
+        }
+      }
+    },
     "announcement": {
       "type": "object",
       "required": ["id", "revision", "severity", "presentation", "effect", "dismiss_policy", "priority", "title", "body", "starts_at", "ends_at"],

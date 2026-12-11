@@ -87,6 +87,18 @@
           <div id="hqHotkeyAlert" class="notice warning" hidden><b data-i18n="overlayHotkeyUnassigned">Overlay hotkey is not assigned.</b><button id="hqHotkeyBtn" class="text-btn" type="button" data-i18n="changeHotkey">CHANGE HOTKEY</button></div>
           <div id="hqOperations" class="operations-grid" aria-live="polite"></div>
           <div id="hqCaseStrip" class="case-strip"></div>
+          <section class="match-tracker" aria-labelledby="matchTrackerHeading">
+            <header><h2 id="matchTrackerHeading" data-i18n="tracker.title">Recent matches</h2>
+              <button id="trackerRetry" class="text-btn" type="button" data-i18n="tracker.retry">Retry synchronization</button>
+            </header>
+            <p id="trackerNotice" role="status"></p>
+            <div id="trackerMatches"></div>
+            <footer>
+              <button class="text-btn" type="button" data-tracker-action="status" data-i18n="tracker.server">Check server status</button>
+              <button class="text-btn" type="button" data-tracker-action="export" data-i18n="tracker.export">Copy diagnostics</button>
+              <button class="text-btn" type="button" data-tracker-action="support" data-i18n="support">Report a problem</button>
+            </footer>
+          </section>
         </section>
 
         <section id="view-contracts" class="view" data-view="contracts">

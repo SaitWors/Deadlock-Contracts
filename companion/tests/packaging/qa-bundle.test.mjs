@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const release = JSON.parse(fs.readFileSync(path.join(root, 'release.json'), 'utf8'))
@@ -81,7 +82,9 @@ test('QA bundle contains verifiable current artifacts and a reproducible standal
   assert.equal(digest(path.join(extracted, 'PROJECT.md')), digest(projectDocumentation))
   assert.equal(fs.existsSync(path.join(extracted, '.env')), false)
   assert.equal(fs.existsSync(path.join(extracted, 'qa-evidence')), false)
-  const checked = run(extracted, 'npm', ['run', 'release:check'])
+  const checked = process.platform === 'win32'
+    ? run(extracted, 'cmd.exe', ['/d', '/c', 'npm run release:check'])
+    : run(extracted, 'npm', ['run', 'release:check'])
   t.diagnostic(checked.split('\n').filter(line => /^# (tests|pass|fail) |^\[.+\] PASS/.test(line)).join('\n'))
   run(extracted, process.execPath, ['scripts/package-release.mjs'])
   assert.equal(digest(path.join(extracted, 'dist', `${releaseName}.opk`)), candidate.opk.sha256)
@@ -95,7 +98,7 @@ test('QA bundle contains verifiable current artifacts and a reproducible standal
   assert.equal(rebuilt.sbom.sha256, candidate.sbom.sha256)
 })
 
-test('an isolated QA package pins its own API and CSP without replacing the normal package', t => {
+test('an isolated QA package pins its own API, CSP and official test ads without replacing the normal package', t => {
   const { companion } = fixture(t)
   run(companion, process.execPath, ['scripts/package-release.mjs'])
   const normal = path.join(companion, 'dist', `${releaseName}.opk`)
@@ -109,8 +112,29 @@ test('an isolated QA package pins its own API and CSP without replacing the norm
   const background = run(companion, 'unzip', ['-p', qa, 'background.html'])
   assert.ok(meta.includes(`serverOrigin: "${staging}"`))
   assert.match(background, /connect-src 'self' https:\/\/qa\.deadlock-contracts\.online/)
+  const desktop = run(companion, 'unzip', ['-p', qa, 'index.html'])
+  assert.match(desktop, /connect-src 'self' https:\/\/qa\.deadlock-contracts\.online/)
+  assert.match(desktop, /qa-test-ads\.js".*\n.*desktop-ads\.js"/)
+  const testAds = run(companion, 'unzip', ['-p', qa, 'src/qa-test-ads.js'])
+  const localStorage = { getItem(key) { return String(this[key]) } }
+  const context = { window: {}, localStorage, overwolf: {} }
+  vm.runInNewContext(testAds, context)
+  assert.equal(localStorage.owAdTestAd, true)
+  assert.equal(context.window.DCAdsQaReady, true)
+  const blocked = { window: {}, overwolf: {}, console: { warn() {} } }
+  Object.defineProperty(blocked, 'localStorage', { get() { throw new Error('storage unavailable') } })
+  vm.runInNewContext(testAds, blocked)
+  assert.equal(blocked.window.DCAdsQaReady, false)
+  assert.doesNotMatch(run(companion, 'unzip', ['-Z1', normal]), /qa-test-ads\.js/)
+  assert.doesNotMatch(run(companion, 'unzip', ['-p', normal, 'index.html']), /qa-test-ads\.js/)
   assert.equal(digest(normal), initial)
   assert.notEqual(digest(qa), initial)
+  run(companion, process.execPath, ['scripts/verify-opk.mjs', qa])
+  const renamed = path.join(companion, 'dist', 'ordinary-name.opk')
+  fs.copyFileSync(qa, renamed)
+  const wrongKind = spawnSync(process.execPath, ['scripts/verify-opk.mjs', renamed], { cwd: companion, encoding: 'utf8' })
+  assert.equal(wrongKind.status, 1)
+  assert.match(wrongKind.stderr, /test ad setup found in the regular package/)
 })
 
 test('QA packaging stops on conflicting repository metadata before replacing an earlier bundle', t => {

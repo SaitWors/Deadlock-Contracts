@@ -14,8 +14,10 @@ const HEARTBEAT_MS = 15000
 const PRODUCT_REFRESH_MS = 60000
 const INFO_WATCHDOG_RUNNING_MS = 15000
 const INFO_WATCHDOG_IDLE_MS = 30000
-const FEATURE_RETRY_BASE_MS = 3000
-const FEATURE_RETRY_MAX_MS = 60000
+const GEP_SILENCE_MS = 30000
+const GEP_RECOVERY_DELAY_MS = 5000
+const GEP_RECOVERY_LIMIT = 4
+const GEP_CALLBACK_TIMEOUT_MS = 30000
 const EVENT_STATUS_COOLDOWN_MS = 60000
 const FINAL_COLLECTION_GRACE_MS = 5000
 const POST_MATCH_REFRESH_MS = [2500, 8000, 20000, 45000, 90000]
@@ -98,9 +100,13 @@ let presencePromise = null
 let pairingFinishing = false
 let pairingRevision = 0
 let reconnectPromise = null
-let featureAttempt = 0
+let gepEpoch = 0
+let gepRecovery = null
+let gepInfoRead = null
+let gameInfoRevision = 0
 let lastEventStatusCheck = 0
 let lastEventStatus = null
+let eventStatusPromise = null
 let watchdogTimer = 0
 let heartbeatTimer = 0
 let productTimer = 0
@@ -254,11 +260,16 @@ function updateQueueHealth() {
 }
 function updateGepHealth() {
   const snap = lifecycle.snapshot()
+  if (state.gameRunning && gepRecovery?.status) {
+    health.patch('gep', { status: gepRecovery.status, code: gepRecovery.code, message: null, attempts: gepRecovery.attempts })
+    return
+  }
   health.gepFreshness({
     gameRunning: state.gameRunning,
     matchConfirmed: [Lifecycle.MATCH_STATE.MATCH_CONFIRMED, Lifecycle.MATCH_STATE.TERMINAL_PENDING].includes(snap.state),
     lastClockAt: state.matchClockObservedAt,
-    featuresReady: FEATURES.every(feature => state.features.includes(feature)),
+    lastSignalAt: gepRecovery?.lastActivityAt,
+    featuresReady: requiredGepFeaturesReady(),
     paused: state.phase === 'Paused',
   })
 }
@@ -356,9 +367,12 @@ function clearLocalAuth() {
   setHealth('auth', 'UNPAIRED')
 }
 
+let queueWrite = Promise.resolve()
 async function persistQueue() {
   updateQueueHealth()
-  const result = await Storage.writeSecureJson(STORAGE.queueSecure, uploadQueue.snapshot(), { schemaVersion: 2 })
+  const pendingWrite = queueWrite.then(() => Storage.writeSecureJson(STORAGE.queueSecure, uploadQueue.snapshot(), { schemaVersion: 2 }))
+  queueWrite = pendingWrite.catch(() => {})
+  const result = await pendingWrite
   if (!result.ok) setHealth('storage', result.code === 'QUOTA_EXCEEDED' ? 'FULL' : 'CORRUPT', result.code, result.error, { key: STORAGE.queueSecure })
   else if (health.state.storage.status !== 'OK') setHealth('storage', 'OK')
   return result
@@ -506,7 +520,7 @@ async function serverFetch(path, options = {}) {
       status: response.status,
       code: String(data?.code || `HTTP_${response.status}`),
       requestId: data?.request_id || response.headers.get('x-request-id') || null,
-      retryAfter: Number(response.headers.get('retry-after')) || null,
+      retryAfter: retryAfterSeconds(response.headers.get('retry-after')),
       minimumVersion: response.headers.get('x-minimum-companion-version') || null,
     })
     setHealth('backend', response.status >= 500 ? 'DEGRADED' : health.state.backend.status, error.code, error.message, { requestId: error.requestId })
@@ -514,6 +528,12 @@ async function serverFetch(path, options = {}) {
   }
   health.success('backend', { requestId: data?.request_id || response.headers.get('x-request-id') || null })
   return data
+}
+function retryAfterSeconds(value) {
+  if (!value) return null
+  const numeric = Number(value)
+  const delay = Number.isFinite(numeric) ? numeric : (Date.parse(value) - Date.now()) / 1000
+  return Number.isFinite(delay) && delay > 0 ? delay : null
 }
 
 function productErrorState(error) {
@@ -832,10 +852,11 @@ function captureTerminalDetails(terminalObservedAt = nowIso(), snapshotCapturedA
   })
 }
 function applyPhase(value, source) {
-  const phase = String(parseMaybeJson(value) || '')
+  const phase = String(parseMaybeJson(value) || '').trim()
   const previous = state.phase
   state.phase = phase
-  if (isStreetBrawl() && phase === 'GameInProgress' && previous && previous !== 'GameInProgress') {
+  if (isStreetBrawl() && phase === 'GameInProgress' && source === 'info_update'
+    && previous && !['GameInProgress', 'Paused'].includes(previous)) {
     advanceStreetBrawlRound(`phase:${previous}->GameInProgress`)
   } else if (isStreetBrawl() && phase === 'GameInProgress') {
     ensureStreetBrawlRound('phase_game_in_progress')
@@ -972,38 +993,63 @@ function applyGepVersion(value) {
   state.gepPublicVersion = String(parsed.public_version || '') || null
   state.gepUpdated = parsed.is_updated ?? null
 }
+function normalizedGepFields(value) {
+  const fields = Object.create(null)
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fields
+  for (const [key, item] of Object.entries(value)) {
+    const trimmed = key.trim()
+    if (trimmed && (trimmed === key || !Object.hasOwn(value, trimmed))) fields[trimmed] = item
+  }
+  return fields
+}
+function isGepRosterKey(key) { return key === 'roster' || /^roster_\d+$/.test(key) }
 function extractKnown(result, source = null) {
   const provenance = source || (result?.feature && result?.info ? 'info_update' : 'get_info')
-  const res = result?.res || result?.info || result
-  if (!res || typeof res !== 'object') return
+  const res = normalizedGepFields(result?.res || result?.info || result)
+  const gi = normalizedGepFields(res.game_info)
+  const mi = normalizedGepFields(res.match_info)
+  const version = normalizedGepFields(res.gep_internal).version_info
+  const snapshot = provenance === 'get_info'
+  const matchId = asInt(parseMaybeJson(mi.match_id))
+  const current = lifecycle.snapshot()
+  const boundId = current.session?.match_id
+  const phase = String(parseMaybeJson(gi.phase) || '').trim()
+  const boundMatch = current.state === Lifecycle.MATCH_STATE.MATCH_CONFIRMED || current.state === Lifecycle.MATCH_STATE.TERMINAL_PENDING
+  const conflicting = !!(boundMatch && boundId && matchId && boundId !== matchId)
+  const uncorrelated = snapshot && boundMatch && boundId && !matchId
   state.lastInfoAt = nowIso()
-  const gi = res.game_info
-  const mi = res.match_info
+
+  if (gi.steam_id != null) state.steamId = asSteamId(gi.steam_id) || state.steamId
+  if (version != null) applyGepVersion(version)
+  if (gi.match_history != null) applyHistory(gi.match_history)
+  if (!state.gameRunning || conflicting) {
+    publishRuntimeState()
+    return { phase, matchId, conflicting, features: normalizedGepFields(res.features) }
+  }
 
   // Exact identity must be processed before phase/clock recovery. Otherwise a
   // cached GameInProgress can revive the previous interrupted session first.
   if (mi?.match_id != null) applyMatchId(mi.match_id, provenance)
 
-  if (gi) {
-    if (gi.steam_id != null) state.steamId = asSteamId(gi.steam_id) || state.steamId
+  // Cached snapshots cannot attribute match-scoped values to an already bound
+  // session without the exact identity. Incremental events are scoped by the
+  // active game subscription, and can legitimately omit match_id.
+  if (!uncorrelated) {
     if (gi.phase != null) applyPhase(gi.phase, provenance)
     if (gi.game_mode != null) applyMode(gi.game_mode)
-    if (gi.match_history != null) applyHistory(gi.match_history)
-  }
-  if (mi) {
     if (mi.match_outcome != null) applyOutcome(mi.match_outcome, provenance)
     if (mi.team_score != null) state.teamScore = parseMaybeJson(mi.team_score)
-    for (const [key, raw] of Object.entries(mi)) if (key.startsWith('roster')) applyRoster(raw)
+    for (const [key, raw] of Object.entries(mi)) if (isGepRosterKey(key)) applyRoster(raw)
   }
-  if (res.gep_internal?.version_info != null) applyGepVersion(res.gep_internal.version_info)
   publishRuntimeState()
+  return { phase, matchId, conflicting, features: normalizedGepFields(res.features) }
 }
 function applyInfoUpdate(info) {
   state.lastInfoAt = nowIso()
 
-
-  const feature = info?.feature || info?.category
-  const key = String(info?.key || '')
+  const category = String(info?.category || '').trim()
+  const feature = FEATURES.includes(category) ? category : String(info?.feature || '').trim()
+  const key = String(info?.key || '').trim()
   const raw = Object.prototype.hasOwnProperty.call(info || {}, 'value')
     ? info.value
     : info?.data
@@ -1023,18 +1069,32 @@ function applyInfoUpdate(info) {
     if (key === 'match_id') applyMatchId(value, 'info_update')
     else if (key === 'match_outcome') applyOutcome(value, 'info_update')
     else if (key === 'team_score') state.teamScore = value
-    else if (key.startsWith('roster')) applyRoster(value)
+    else if (isGepRosterKey(key)) applyRoster(value)
   } else if (feature === 'gep_internal' && key === 'version_info') applyGepVersion(value)
   if (info?.info) extractKnown(info, 'info_update')
 }
 function getInfoSnapshot() {
-  return new Promise((resolve, reject) => {
+  const epoch = gepEpoch
+  if (gepInfoRead?.epoch === epoch) return gepInfoRead.promise
+  const read = { epoch, promise: null, cancel: null }
+  gepInfoRead = read
+  read.promise = new Promise((resolve, reject) => {
+    if (!overwolf.games.events.getInfo) return reject(gepError('GEP_GET_INFO_FAILED'))
+    const timeout = setTimeout(() => reject(gepError('GEP_GET_INFO_TIMEOUT')), GEP_CALLBACK_TIMEOUT_MS)
+    read.cancel = () => { clearTimeout(timeout); reject(gepError('GEP_GAME_CHANGED')) }
     overwolf.games.events.getInfo(result => {
-      if (!result?.success) return reject(Object.assign(new Error(result?.error || 'GEP getInfo failed'), { code: 'GEP_GET_INFO_FAILED' }))
-      extractKnown(result, 'get_info')
-      resolve({ raw: result, phase: state.phase, match_id: state.matchId, match_clock_s: state.matchClockS, history: clone(state.matchHistory), history_ids: state.matchHistory.map(item => asInt(item?.match_id ?? item)).filter(Boolean), observed_at: nowIso(), source: 'get_info' })
+      clearTimeout(timeout)
+      if (epoch !== gepEpoch || gepInfoRead !== read) return reject(gepError('GEP_GAME_CHANGED'))
+      if (!result?.success) return reject(gepError('GEP_GET_INFO_FAILED'))
+      const observed = extractKnown(result, 'get_info')
+      resolve({
+        observed, phase: state.phase, match_id: state.matchId, match_clock_s: state.matchClockS,
+        history: clone(state.matchHistory), history_ids: state.matchHistory.map(item => asInt(item?.match_id ?? item)).filter(Boolean),
+        observed_at: nowIso(), source: 'get_info',
+      })
     })
-  })
+  }).finally(() => { if (gepInfoRead === read) gepInfoRead = null })
+  return read.promise
 }
 
 function nextSequence(sessionKey) {
@@ -1603,12 +1663,21 @@ function applyNewEvent(name, data) {
     if (!tryProveTerminalCandidate(candidate)) scheduleHistoryRecovery(candidate)
   }
 }
-function handleNewEvents(info) { for (const event of Array.isArray(info?.events) ? info.events : []) applyNewEvent(String(event?.name || ''), event?.data) }
+function handleNewEvents(info) {
+  for (const event of Array.isArray(info?.events) ? info.events : []) {
+    const name = String(event?.name || '').trim()
+    const clock = name === 'match_clock' && parseMatchClock(event?.data) !== null
+    if (clock || ['match_start', 'match_end', 'kill', 'death', 'assist'].includes(name)) noteGepActivity()
+    applyNewEvent(name, event?.data)
+  }
+}
 
 function handleRunningGameInfo(info, { resolutionChanged = false } = {}) {
   const running = !!(info && info.isRunning && Number(info.classId) === GAME_ID)
   const previous = state.gameRunning
   const previousMonitor = state.gameInfo?.monitorHandle?.value
+  const processChanged = running && previous && ['processId', 'sessionId'].some(key =>
+    state.gameInfo?.[key] != null && info?.[key] != null && state.gameInfo[key] !== info[key])
   state.gameInfo = info || null
   state.gameRunning = running
   if (desktopLaunchReady) {
@@ -1620,10 +1689,15 @@ function handleRunningGameInfo(info, { resolutionChanged = false } = {}) {
     }
   }
   state.processObservedAt = nowIso()
+  if (processChanged) {
+    const beforeRestart = lifecycle.snapshot().state
+    lifecycle.observeProcessStopped(state.processObservedAt)
+    handleSessionTransition(beforeRestart, lifecycle.snapshot().state, 'process_restarted')
+  }
   const before = lifecycle.snapshot().state
   lifecycle.observeProcess({ running, processId: info?.processId || null, gameSessionId: info?.sessionId || null, observedAt: state.processObservedAt })
   const after = lifecycle.snapshot().state
-  if (running && !previous) {
+  if (running && (!previous || processChanged)) {
     // Preserve a restored INTERRUPTED session or TERMINAL_PENDING candidate until
     // exact identity decides whether this is the same match. A clean process-only
     // launch starts with an empty match-scoped state.
@@ -1631,9 +1705,10 @@ function handleRunningGameInfo(info, { resolutionChanged = false } = {}) {
       resetMatchScopedState('process_started')
     }
     log('GAME_PROCESS_STARTED', { class_id: info?.classId || null })
-    void getInfoSnapshot().catch(error => log('INITIAL_GEP_SNAPSHOT_FAILED', { code: error.code }))
+    startGepProcess()
   }
   if (!running && previous) {
+    stopGepProcess()
     log('GAME_PROCESS_STOPPED', { lifecycle_state: after })
     dismissOverlay('game_stopped')
     if (before === Lifecycle.MATCH_STATE.MATCH_CONFIRMED && after === Lifecycle.MATCH_STATE.INTERRUPTED) handleSessionTransition(before, after, 'process_stopped')
@@ -1645,10 +1720,12 @@ function handleRunningGameInfo(info, { resolutionChanged = false } = {}) {
   publishRuntimeState()
 }
 function queryRunningGame() {
+  const revision = gameInfoRevision
   return new Promise(resolve => {
     overwolf.games.getRunningGameInfo2(result => {
+      if (revision !== gameInfoRevision) return resolve(false)
       if (!result?.success) {
-        setHealth('gep', 'UNAVAILABLE', 'GAME_INFO_FAILED', result?.error || 'getRunningGameInfo2 failed')
+        requestGepRecovery('GEP_GAME_INFO_FAILED')
         return resolve(false)
       }
       handleRunningGameInfo(result.gameInfo || null)
@@ -1660,40 +1737,237 @@ function scheduleWatchdog() {
   clearTimeout(watchdogTimer)
   watchdogTimer = setTimeout(async () => {
     await queryRunningGame()
-    if (state.gameRunning) await getInfoSnapshot().catch(() => {})
+    void inspectGepHealth()
     scheduleWatchdog()
   }, state.gameRunning ? INFO_WATCHDOG_RUNNING_MS : INFO_WATCHDOG_IDLE_MS)
 }
 
 function checkEventStatus({ force = false } = {}) {
+  if (eventStatusPromise) return eventStatusPromise
   if (!force && Date.now() - lastEventStatusCheck < EVENT_STATUS_COOLDOWN_MS) return Promise.resolve(lastEventStatus)
+  if (window.navigator?.onLine === false) return Promise.resolve(lastEventStatus)
   lastEventStatusCheck = Date.now()
-  return fetch(EVENT_STATUS_URL, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
+  eventStatusPromise = fetch(EVENT_STATUS_URL, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
     .then(response => response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`)))
     .then(data => {
       lastEventStatus = { ok: true, checked_at: nowIso(), state: data?.state ?? null, disabled: data?.disabled === true, maintenance_msg: data?.maintenance_msg || null, features: data?.features || [] }
-      if (data?.disabled === true || Number(data?.state) === 3) setHealth('gep', 'UNAVAILABLE', 'OVERWOLF_GEP_SERVICE_UNAVAILABLE', data?.maintenance_msg || 'Overwolf GEP service reports unavailable')
       publishRuntimeState()
       return lastEventStatus
     })
     .catch(error => { lastEventStatus = { ok: false, checked_at: nowIso(), code: 'STATUS_ENDPOINT_FAILED', message: String(error.message || error) }; return lastEventStatus })
+    .finally(() => { eventStatusPromise = null })
+  return eventStatusPromise
 }
-function setRequiredFeatures(attempt = 1) {
-  featureAttempt = attempt
-  overwolf.games.events.setRequiredFeatures(FEATURES, result => {
-    if (result?.success) {
-      state.features = Array.isArray(result.supportedFeatures) && result.supportedFeatures.length ? result.supportedFeatures : [...FEATURES]
-      setHealth('gep', 'STARTING', null, null, { feature: null })
-      void getInfoSnapshot().catch(() => {})
-    } else {
-      state.features = []
-      setHealth('gep', 'UNAVAILABLE', 'FEATURE_REGISTRATION_FAILED', String(result?.error || 'Required features unavailable'))
-      void checkEventStatus({ force: true })
-      const delay = Math.min(FEATURE_RETRY_MAX_MS, FEATURE_RETRY_BASE_MS * (2 ** Math.min(5, attempt - 1))) + Math.floor(Math.random() * 750)
-      setTimeout(() => setRequiredFeatures(attempt + 1), delay)
-    }
-    publishRuntimeState()
+function gepError(code, permanent = false) { return Object.assign(new Error(code), { code, permanent }) }
+function requiredGepFeaturesReady() { return FEATURES.every(feature => state.features.includes(feature)) }
+function gepServiceUnavailable() {
+  return lastEventStatus?.ok === true && Date.now() - Date.parse(lastEventStatus.checked_at) < EVENT_STATUS_COOLDOWN_MS
+    && (lastEventStatus.disabled || Number(lastEventStatus.state) === 3)
+}
+function activeGepMatch() {
+  return state.phase === 'GameInProgress' && lifecycle.snapshot().state === Lifecycle.MATCH_STATE.MATCH_CONFIRMED
+}
+function setGepRecoveryStatus(recovery, status, code = null) {
+  recovery.status = status
+  recovery.code = code
+  if (!status) health.patch('gep', { code: null, message: null, attempts: 0 })
+  publishRuntimeState()
+}
+function removeGepListeners(recovery) {
+  for (const [source, callback] of recovery.listeners) source.removeListener?.(callback)
+  recovery.listeners = []
+}
+function nativeGepReplaysInitialInfo() {
+  const [major, minor, patch, build] = String(overwolf.version || '').split('.').map(Number)
+  return major > 0 || minor > 311 || (minor === 311 && (patch > 0 || (patch === 0 && build >= 6)))
+}
+function bindGepListeners(recovery) {
+  removeGepListeners(recovery)
+  const events = overwolf.games.events
+  const listeners = recovery.listeners
+  const listen = (source, callback) => {
+    if (!source?.addListener) return
+    const listener = value => { if (gepRecovery === recovery && recovery.listeners === listeners) callback(value) }
+    listeners.push([source, listener])
+    source.addListener(listener)
+  }
+  let expectsReplay = nativeGepReplaysInitialInfo()
+  listen(events.onInfoUpdates2, info => {
+    const before = [state.phase, state.matchId, state.evidenceRevision]
+    // Recent Native clients replay current info once when a listener is added.
+    // A replay of PostGame is a snapshot, not an observed phase transition.
+    const replay = expectsReplay && info?.info && !info?.key
+    expectsReplay = false
+    if (replay) extractKnown(info, 'get_info')
+    else applyInfoUpdate(info)
+    if (replay) return
+    if (before[0] !== state.phase || before[1] !== state.matchId || before[2] !== state.evidenceRevision) noteGepActivity()
   })
+  listen(events.onNewEvents, handleNewEvents)
+  listen(events.onError, () => requestGepRecovery('LOCAL_GEP_ERROR'))
+}
+function stopGepProcess() {
+  const recovery = gepRecovery
+  gepRecovery = null
+  gepEpoch += 1
+  gepInfoRead?.cancel?.()
+  gepInfoRead = null
+  if (recovery?.timer != null) clearTimeout(recovery.timer)
+  if (recovery) {
+    recovery.cancelRegistration?.()
+    removeGepListeners(recovery)
+  }
+  state.features = []
+  state.lastInfoAt = null
+  state.lastEventAt = null
+}
+function startGepProcess() {
+  stopGepProcess()
+  gepRecovery = { timer: null, pending: false, attempts: 0, status: null, code: null, cause: null, listeners: [], lastActivityAt: Date.now(), permanent: false }
+  bindGepListeners(gepRecovery)
+  requestGepRecovery('GEP_GAME_STARTED', { immediate: true })
+}
+function noteGepActivity() {
+  const recovery = gepRecovery
+  if (!recovery) return
+  recovery.lastActivityAt = Date.now()
+  if (!recovery.pending && recovery.cause === 'GEP_EVENT_SILENCE' && requiredGepFeaturesReady()) {
+    if (recovery.timer != null) clearTimeout(recovery.timer)
+    recovery.timer = null
+    recovery.attempts = 0
+    recovery.cause = null
+    setGepRecoveryStatus(recovery, null)
+  }
+}
+function registerGepFeatures(recovery) {
+  return new Promise((resolve, reject) => {
+    const events = overwolf.games.events
+    if (!events.setRequiredFeatures) return reject(gepError('GEP_API_UNAVAILABLE', true))
+    // The Native SDK provides no cancellation for a pending registration.
+    // After a timeout, wait for the next game instead of issuing overlapping calls.
+    const timeout = setTimeout(() => reject(gepError('GEP_REGISTRATION_TIMEOUT', true)), GEP_CALLBACK_TIMEOUT_MS)
+    recovery.cancelRegistration = () => { clearTimeout(timeout); reject(gepError('GEP_GAME_CHANGED')) }
+    events.setRequiredFeatures(FEATURES, result => {
+      clearTimeout(timeout)
+      const reason = String(result?.reason || result?.error || '')
+      if (!result?.success) {
+        const permanent = /not in a game|not supported by any installed game events provider|manifest.+game_events/i.test(reason)
+        return reject(gepError('FEATURE_REGISTRATION_FAILED', permanent))
+      }
+      const available = Array.isArray(result.supportedFeatures) ? result.supportedFeatures.map(feature => String(feature).trim()) : []
+      resolve(FEATURES.filter(feature => available.includes(feature)))
+    })
+  }).finally(() => { recovery.cancelRegistration = null })
+}
+function gepSnapshotProblem(info) {
+  const observed = info?.observed
+  if (observed?.conflicting) return 'GEP_SNAPSHOT_MATCH_MISMATCH'
+  if (FEATURES.some(feature => [false, 'false', 'False', 0].includes(observed?.features[feature]))) return 'GEP_FEATURES_MISSING'
+  if (activeGepMatch() && (!observed?.phase || !observed?.matchId)) return 'GEP_SNAPSHOT_INCOMPLETE'
+  return null
+}
+function requestGepRecovery(cause, { immediate = false, manual = false } = {}) {
+  const recovery = gepRecovery
+  if (!recovery || recovery.permanent || recovery.pending || recovery.timer != null) return false
+  if (manual) recovery.attempts = 0
+  if (recovery.attempts >= GEP_RECOVERY_LIMIT) return false
+  recovery.cause = cause
+  if (immediate) {
+    void recoverGep(recovery)
+  } else {
+    const delay = GEP_RECOVERY_DELAY_MS * (2 ** Math.max(0, recovery.attempts - 1)) + Math.floor(Math.random() * 750)
+    recovery.timer = setTimeout(() => {
+      recovery.timer = null
+      void recoverGep(recovery)
+    }, delay)
+    setGepRecoveryStatus(recovery, state.features.length ? 'DEGRADED' : 'RECOVERING', cause)
+  }
+  return true
+}
+async function recoverGep(recovery) {
+  if (gepRecovery !== recovery || recovery.pending) return
+  const cause = recovery.cause
+  if (cause === 'GEP_EVENT_SILENCE' && !activeGepMatch()) {
+    recovery.cause = null
+    recovery.attempts = 0
+    setGepRecoveryStatus(recovery, null)
+    return
+  }
+  if (gepServiceUnavailable()) {
+    setGepRecoveryStatus(recovery, 'UNAVAILABLE', 'OVERWOLF_GEP_SERVICE_UNAVAILABLE')
+    return
+  }
+  recovery.pending = true
+  recovery.attempts += 1
+  setGepRecoveryStatus(recovery, 'RECOVERING', cause)
+  if (cause !== 'GEP_GAME_STARTED') void checkEventStatus()
+  try {
+    let problem = 'GEP_FEATURES_MISSING'
+    if (requiredGepFeaturesReady()) {
+      const info = await getInfoSnapshot().catch(() => null)
+      if (gepRecovery !== recovery) return
+      problem = info ? gepSnapshotProblem(info) : 'GEP_GET_INFO_FAILED'
+    }
+    if (problem === 'GEP_SNAPSHOT_MATCH_MISMATCH') throw gepError(problem)
+    const silent = cause === 'GEP_EVENT_SILENCE' && activeGepMatch() && Date.now() - recovery.lastActivityAt >= GEP_SILENCE_MS
+    if (cause !== 'GEP_GAME_STARTED') bindGepListeners(recovery)
+    if (problem || silent) {
+      const features = await registerGepFeatures(recovery)
+      if (gepRecovery !== recovery) return
+      state.features = features
+      if (!requiredGepFeaturesReady()) throw gepError('GEP_FEATURES_MISSING')
+      const info = await getInfoSnapshot()
+      if (gepRecovery !== recovery) return
+      problem = gepSnapshotProblem(info)
+      if (problem) throw gepError(problem)
+    }
+    if (silent && activeGepMatch() && Date.now() - recovery.lastActivityAt >= GEP_SILENCE_MS) throw gepError('GEP_EVENT_SILENCE')
+    recovery.attempts = 0
+    recovery.cause = null
+    setGepRecoveryStatus(recovery, null)
+  } catch (error) {
+    if (gepRecovery !== recovery) return
+    const code = error?.code || 'GEP_RECOVERY_FAILED'
+    recovery.permanent = error?.permanent === true
+    log('GEP_RECOVERY_FAILED', { code, attempt: recovery.attempts })
+    setGepRecoveryStatus(recovery, recovery.permanent || !state.features.length ? 'UNAVAILABLE' : 'DEGRADED', code)
+  } finally {
+    recovery.pending = false
+    if (gepRecovery === recovery && recovery.cause) {
+      requestGepRecovery(recovery.cause === 'GEP_GAME_STARTED' ? recovery.code : recovery.cause)
+    }
+  }
+}
+async function inspectGepHealth() {
+  const recovery = gepRecovery
+  if (!recovery || recovery.pending || recovery.timer != null || recovery.permanent) return
+  if (gepServiceUnavailable()) {
+    setGepRecoveryStatus(recovery, 'UNAVAILABLE', 'OVERWOLF_GEP_SERVICE_UNAVAILABLE')
+    void checkEventStatus()
+    return
+  }
+  if (!requiredGepFeaturesReady()) {
+    requestGepRecovery('GEP_FEATURES_MISSING')
+    return
+  }
+  if (activeGepMatch() && Date.now() - recovery.lastActivityAt >= GEP_SILENCE_MS) {
+    requestGepRecovery('GEP_EVENT_SILENCE')
+    return
+  }
+  const info = await getInfoSnapshot().catch(() => null)
+  if (gepRecovery !== recovery) return
+  const problem = info ? gepSnapshotProblem(info) : (activeGepMatch() ? 'GEP_GET_INFO_FAILED' : null)
+  if (problem) requestGepRecovery(problem)
+  else if (!recovery.pending && recovery.timer == null && (info || !activeGepMatch())) {
+    recovery.attempts = 0
+    recovery.cause = null
+    setGepRecoveryStatus(recovery, null)
+  }
+}
+function retryGep() {
+  void checkEventStatus({ force: true })
+  requestGepRecovery('GEP_MANUAL_RETRY', { immediate: true, manual: true })
+  return publicSnapshot()
 }
 
 function transitionToUnpaired(reason = 'AUTH_REQUIRED') {
@@ -2048,6 +2322,7 @@ async function clearAllLocalData() {
   postMatchTimers.clear()
   for (const timer of finalTimers.values()) clearTimeout(timer)
   finalTimers.clear()
+  await queueWrite
   try {
     const keys = []
     for (let i = 0; i < localStorage.length; i += 1) {
@@ -2086,6 +2361,26 @@ async function syncNow() {
   return { ok, info, upload, product, snapshot: publicSnapshot() }
 }
 
+async function recoverMatch(matchId) {
+  if (!state.token || !/^\d{1,20}$/.test(String(matchId))) {
+    throw Object.assign(new Error('Recovery unavailable'), { code: 'MATCH_RECOVERY_UNAVAILABLE' })
+  }
+  await serverFetch(`/api/desktop/v1/matches/${matchId}/recover`, { method: 'POST' })
+  await refreshProduct({ requireFresh: true })
+  return publicSnapshot()
+}
+
+function trackerDiagnostics(row) {
+  const requestId = row?.request_id || state.product.match_tracker?.request_id
+  return {
+    exported_at: nowIso(), version: VERSION, gep_version: state.gepVersion,
+    connection: health.state.auth.status, backend: health.state.backend.status,
+    queue: {pending: uploadQueue.totals().items, rejected: uploadQueue.totals().dead_letter},
+    match_status: row?.status || null, match_reason: row?.diagnostics?.status_code || null, retry_at: row?.retry_at || null,
+    request_id: /^[a-f0-9]{24}$/.test(requestId || '') ? requestId : null,
+  }
+}
+
 function copyText(text) {
   return new Promise((resolve, reject) => {
     try {
@@ -2094,32 +2389,31 @@ function copyText(text) {
     } catch (error) { reject(error) }
   })
 }
-function exportPendingUploads() { return JSON.stringify({ exported_at: nowIso(), queue: uploadQueue.snapshot() }, null, 2) }
+function exportPendingUploads() {
+  const owner = state.token ? String(state.account?.steam_id64 || '') : ''
+  const pending = uploadQueue.trackerRows(owner)
+    .filter(row => row.status !== 'RECORDED')
+    .map(row => trackerDiagnostics(row))
+  return JSON.stringify({ ...trackerDiagnostics(), pending_matches: pending }, null, 2)
+}
 function diagnosticsText() {
   const snap = publicSnapshot()
   return [
     'DEADLOCK CONTRACTS COMPANION — DIAGNOSTICS',
     `Companion: ${VERSION}`,
     `Evidence schema: ${EVIDENCE_SCHEMA_VERSION}`,
-    `Diagnostic install: ${ensureDiagnosticInstallId()}`,
-    `Device: ${maskIdentifier(state.deviceId)}`,
     `Paired: ${!!state.token}`,
-    `Steam: ${maskIdentifier(state.steamId)}`,
     `Deadlock: ${state.gameRunning}`,
     `Lifecycle: ${snap.lifecycle?.state || '—'}`,
     `Mode: ${state.mode.value || state.mode.state}`,
-    `Match: ${state.matchId || '—'}`,
     `GEP local/public: ${state.gepVersion || '—'} / ${state.gepPublicVersion || '—'}`,
     `GEP health: ${snap.health?.gep?.status || '—'}`,
     `Backend health: ${snap.health?.backend?.status || '—'}`,
     `Storage health: ${snap.health?.storage?.status || '—'}`,
     `Queue: ${uploadQueue.totals().items} / rejected ${uploadQueue.totals().dead_letter}`,
     `Last ack: ${state.lastAckAt || '—'}`,
-    `Runtime session: ${runtimeSessionId}`,
     `Performance: ${JSON.stringify(performanceCounters)}`,
-    '',
-    '--- LOG ---',
-    ...logLines,
+    JSON.stringify(trackerDiagnostics(), null, 2),
   ].join('\n')
 }
 function clearLocalCache() {
@@ -2129,7 +2423,9 @@ function clearLocalCache() {
   return { ok: true }
 }
 function overlayAutoHideMs() {
-  const saved = Number(readStoredValue(STORAGE.overlayAutoHide))
+  const value = readStoredValue(STORAGE.overlayAutoHide)
+  if (value == null || String(value).trim() === '') return DEFAULT_AUTO_HIDE_MS
+  const saved = Number(value)
   return AUTO_HIDE_OPTIONS.includes(saved) ? saved : DEFAULT_AUTO_HIDE_MS
 }
 function setOverlayAutoHide(value) {
@@ -2183,13 +2479,18 @@ async function placeDesktop(id, placement, gameInfo, before) {
 
   let current = await desktopWindowInfo()
   if (!current) return
-  const currentDisplay = displays.find(item => monitorId(item.id) === monitorId(current.monitorId))
+  const centerX = Number.isFinite(current.left) ? current.left + current.width / 2 : NaN
+  const centerY = Number.isFinite(current.top) ? current.top + current.height / 2 : NaN
+  const currentDisplay = displays.find(item => current.monitorId && monitorId(item.id) === monitorId(current.monitorId))
+    || displays.find(item => centerX >= item.x && centerX < item.x + item.width
+      && centerY >= item.y && centerY < item.y + item.height)
 
   let display = primary
   if (placement === 'game') {
-    const gameHandle = gameInfo?.monitorHandle?.value
-    display = displays.filter(item => gameHandle != null ? item.handle?.value !== gameHandle : !item.is_primary)
-      .sort((a, b) => Number(!!a.is_primary) - Number(!!b.is_primary) || b.width * b.height - a.width * a.height)[0] || primary
+    const gameHandle = gameInfo?.monitorHandle?.value ?? gameInfo?.monitorHandle
+    const gameDisplay = displays.find(item => gameHandle != null && item.handle?.value === gameHandle) || primary
+    display = displays.filter(item => item !== gameDisplay)
+      .sort((a, b) => b.width * b.height - a.width * a.height || Number(!!a.is_primary) - Number(!!b.is_primary))[0] || primary
   } else if (placement === 'saved') {
     const saved = readStoredValue(STORAGE.desktopMonitor)
     display = displays.find(item => monitorId(item.id) === saved) || primary
@@ -2294,7 +2595,7 @@ function scheduleOverlayAutoHide() {
   cancelOverlayAutoHide()
   const gepStatus = String(health?.state?.gep?.status || '')
   // Do not hide a stale/unavailable recovery message before the user can act on it.
-  if (['STALE','UNAVAILABLE'].includes(gepStatus)) return
+  if (['STALE','DEGRADED','RECOVERING','UNAVAILABLE'].includes(gepStatus)) return
   const ms = overlayAutoHideMs()
   if (!ms) return
   overlayAutoHideTimer = setTimeout(() => dismissOverlay('auto_hide'), ms)
@@ -2385,7 +2686,7 @@ function buildOverlayDto() {
         result_label: state.resultLabel,
       })
       const progress = Progress.evaluate(condition, current, {
-        stale: health.state.gep.status === 'STALE',
+        stale: ['STALE','DEGRADED','RECOVERING','UNAVAILABLE'].includes(health.state.gep.status),
         server_status: option?.status,
         server_current: option?.progress_current,
         server_target: option?.progress_target,
@@ -2524,6 +2825,7 @@ function publicSnapshot() {
     health: health.snapshot(),
     lifecycle: lifecycleSnapshot,
     queue: { ...totals, last_ack_at: state.lastAckAt },
+    local_match_tracker: uploadQueue.trackerRows(state.token ? String(state.account?.steam_id64 || '') : ''),
     last_synced_at: state.lastSyncedAt,
     last_upload_status: state.lastUploadStatus,
     gep_settlement: GepSettlement.publicState(state.gepSettlement),
@@ -2560,10 +2862,10 @@ async function exitApp({ deadlineMs = 5000 } = {}) {
 function exitStatus() { const snap = lifecycle.snapshot(); const totals = uploadQueue.totals(); return { active_match: [Lifecycle.MATCH_STATE.MATCH_CONFIRMED, Lifecycle.MATCH_STATE.TERMINAL_PENDING].includes(snap.state), pending_uploads: totals.items, rejected_uploads: totals.dead_letter, last_server_acknowledgement: state.lastAckAt } }
 
 function installListeners() {
-  overwolf.games.events.onInfoUpdates2.addListener(applyInfoUpdate)
-  overwolf.games.events.onNewEvents.addListener(handleNewEvents)
-  overwolf.games.events.onError.addListener(error => { log('GEP_ERROR', { code: error?.error || error?.message || 'GEP_ERROR' }); setHealth('gep', 'UNAVAILABLE', 'LOCAL_GEP_ERROR', String(error?.error || error?.message || 'GEP error')); void checkEventStatus({ force: true }) })
-  overwolf.games.onGameInfoUpdated.addListener(event => { handleRunningGameInfo(event?.gameInfo || null, { resolutionChanged: event?.resolutionChanged === true }) })
+  overwolf.games.onGameInfoUpdated.addListener(event => {
+    gameInfoRevision += 1
+    handleRunningGameInfo(event?.gameInfo || null, { resolutionChanged: event?.resolutionChanged === true })
+  })
   overwolf.windows.onScreenPropertyChanged?.addListener(recoverDesktopPosition)
   overwolf.settings?.hotkeys?.onPressed?.addListener(event => {
     if (event?.name === HOTKEY_NAME && state.gameRunning) {
@@ -2596,7 +2898,7 @@ function startTimers() {
   }, HEARTBEAT_MS)
   productTimer = setInterval(() => void refreshProduct(), PRODUCT_REFRESH_MS)
   flushTimer = setInterval(() => void flushQueue(), 10000)
-  healthTimer = setInterval(() => { updateGepHealth(); if (health.state.gep.status === 'STALE') void checkEventStatus(); publishRuntimeState() }, 1000)
+  healthTimer = setInterval(publishRuntimeState, 1000)
 }
 function launchSource(value = window.location.href) {
   const origin = typeof value === 'string' ? value : value?.origin
@@ -2624,7 +2926,6 @@ async function init() {
   await queryRunningGame()
   installLaunchOrchestrator()
   await refreshHotkeyBinding()
-  setRequiredFeatures()
   resumePendingTerminal()
   void checkEventStatus({ force: true })
   startTimers()
@@ -2644,6 +2945,13 @@ window.dcCompanion = {
   normalizePairCode,
   testServer,
   syncNow,
+  recoverMatch,
+  trackerDiagnostics: matchId => {
+    const server = state.product.match_tracker?.items.find(row => row.match_id === String(matchId))
+    const local = uploadQueue.trackerRows(state.token ? String(state.account?.steam_id64 || '') : '')
+      .find(row => row.match_id === String(matchId))
+    return JSON.stringify(trackerDiagnostics(server || local), null, 2)
+  },
   refreshProduct: async () => { await refreshProduct({ requireFresh: true }); return publicSnapshot() },
   lockContracts,
   rerollBoard,
@@ -2668,6 +2976,7 @@ window.dcCompanion = {
   exitStatus,
   exitApp,
   checkEventStatus,
+  retryGep,
 }
 
 window.addEventListener('load', () => void init())

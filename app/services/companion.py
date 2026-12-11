@@ -631,15 +631,19 @@ def _upsert_match_evidence(
     return item
 
 
+def match_resolver_key(user_id: str, match_id: int) -> str:
+    return f"companion-resolve-auto-final-v3:{user_id}:{match_id}"
+
+
 def _register_direct_match_job(
     db: Session,
     *,
     device: CompanionDevice,
     user: User,
-    mode: str,
+    mode: str | None,
     match_id: int,
     identity_ok: bool | None,
-) -> None:
+) -> Job | None:
     """Queue one user-scoped resolver for a finalized exact Match ID.
 
     Final-v3 deliberately avoids board-scoped jobs. The worker first stores
@@ -657,40 +661,35 @@ def _register_direct_match_job(
         return
 
     now = utcnow()
-    key = f"companion-resolve-auto-final-v3:{user.id}:{match_id}"
+    key = match_resolver_key(user.id, match_id)
     existing = db.scalar(select(Job).where(Job.idempotency_key == key))
     if existing:
         existing.user_id = existing.user_id or user.id
         existing.game_match_mode = existing.game_match_mode or (
             mode if mode in VALID_MODES else None
         )
-        if existing.status == "FAILED":
-            existing.status = "PENDING"
-            existing.attempts = 0
-            existing.run_after = now
-            existing.last_error = None
-        return
+        return existing
 
-    db.add(
-        Job(
-            type="resolve_companion_match_auto",
-            user_id=user.id,
-            game_match_mode=mode if mode in VALID_MODES else None,
-            payload={
-                "user_id": user.id,
-                "external_match_id": int(match_id),
-                "device_id": device.id,
-                "detected_at": now.isoformat(),
-                "final_signal": True,
-                "mode_hint": mode if mode in VALID_MODES else None,
-            },
-            status="PENDING",
-            attempts=0,
-            max_attempts=144,
-            run_after=now + timedelta(seconds=max(0, settings.companion_finalization_grace_seconds)),
-            idempotency_key=key,
-        )
+    job = Job(
+        type="resolve_companion_match_auto",
+        user_id=user.id,
+        game_match_mode=mode if mode in VALID_MODES else None,
+        payload={
+            "user_id": user.id,
+            "external_match_id": int(match_id),
+            "device_id": device.id,
+            "detected_at": now.isoformat(),
+            "final_signal": True,
+            "mode_hint": mode if mode in VALID_MODES else None,
+        },
+        status="PENDING",
+        attempts=0,
+        max_attempts=144,
+        run_after=now + timedelta(seconds=max(0, settings.companion_finalization_grace_seconds)),
+        idempotency_key=key,
     )
+    db.add(job)
+    return job
 
 
 def _validated_client_timestamp(
@@ -783,10 +782,7 @@ def _register_late_outcome_repair_job(
         timezone.utc
     )
 
-    final_key = (
-        "companion-resolve-auto-final-v3:"
-        f"{user.id}:{match_id}"
-    )
+    final_key = match_resolver_key(user.id, match_id)
 
     prior_final = db.scalar(
         select(Job).where(
@@ -795,7 +791,7 @@ def _register_late_outcome_repair_job(
     )
 
     # PENDING sees the late event when it runs.
-    # FAILED is reopened by _register_direct_match_job.
+    # An exhausted resolver stays failed; late observations don't reset retries.
     if (
         prior_final is None
         or prior_final.status
@@ -855,27 +851,23 @@ def _register_late_outcome_repair_job(
     )
 
 
-def _has_terminal_gameplay_proof(
+def terminal_snapshot(
     *,
+    event_type: str,
     match_clock_s: int | None,
-    session_started_at: str | None,
     session_ended_at: str | None,
+    session_end_reason: str | None,
 ) -> bool:
-    """Require observable in-game time; wall clock alone cannot consume an attempt."""
-    del session_started_at, session_ended_at
-
+    """Require an in-game clock and an explicit terminal signal."""
     try:
-        clock = (
-            int(match_clock_s)
-            if match_clock_s is not None
-            else None
-        )
+        clock = int(match_clock_s) if match_clock_s is not None else 0
     except (TypeError, ValueError):
         return False
 
-    return (
-        clock is not None
-        and 0 < clock <= 6 * 60 * 60
+    end_reason = str(session_end_reason or "").strip().lower()
+    return 0 < clock <= 6 * 60 * 60 and (
+        event_type == "match_ended"
+        or (bool(session_ended_at) and end_reason in {"match_end", "phase_postgame"})
     )
 
 
@@ -905,6 +897,7 @@ def record_snapshot(
     match_outcome_event_match_id: int | None = None,
     event_type: str = "heartbeat",
     client_event_id: str | None = None,
+    request_id: str | None = None,
 ) -> tuple[CompanionDevice, list[str]]:
     now = utcnow()
     # Serialize all of a user's devices before the cross-device evidence
@@ -993,6 +986,8 @@ def record_snapshot(
             "rejected_client_times": rejected_client_times,
         },
     }
+    if request_id:
+        safe_payload["request_id"] = request_id
     db.add(
         CompanionEvent(
             device_id=db_device.id,
@@ -1016,29 +1011,11 @@ def record_snapshot(
     # match_outcome still referred to the previous match 99514255. The frozen
     # alpha.4 Companion only sends the winning team, not the outcome's embedded
     # match_id, so the backend cannot correlate that field safely.
-    phase_value = str(phase or "").strip().lower()
-    end_reason = str(session_end_reason or "").strip().lower()
-    # Phase alone is insufficient: it may flicker or be replayed. Queue a
-    # final resolver only from an explicit match_ended event or a persisted
-    # session-end marker emitted by the Companion.
-    terminal_gameplay_proof = (
-        _has_terminal_gameplay_proof(
-            match_clock_s=match_clock_s,
-            session_started_at=session_started_at,
-            session_ended_at=session_ended_at,
-        )
-    )
-
-    final_snapshot = bool(
-        terminal_gameplay_proof
-        and (
-            event_type == "match_ended"
-            or (
-                session_ended_at
-                and end_reason
-                in {"match_end", "phase_postgame"}
-            )
-        )
+    final_snapshot = terminal_snapshot(
+        event_type=event_type,
+        match_clock_s=match_clock_s,
+        session_ended_at=session_ended_at,
+        session_end_reason=session_end_reason,
     )
 
     if db_device.current_match_id and (user.steam_id64 is None or identity_ok is True):

@@ -18,6 +18,21 @@
 .notice { flex-wrap:wrap; }
 .notice { flex-wrap:wrap; }
 .notice > span { flex:1 1 190px; min-width:0; overflow-wrap:break-word; }
+.match-tracker { margin-top:24px; padding:16px; border:1px solid var(--border-soft); border-radius:var(--radius); background:var(--bg-panel); }
+.match-tracker > header,.match-tracker > footer,.tracker-row > summary,.tracker-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
+.match-tracker > header { justify-content:space-between; }
+.match-tracker h2 { margin:0; font-size:17px; }
+#trackerNotice { color:var(--text-secondary); font-size:12px; }
+.tracker-row { border-top:1px solid var(--border-soft); padding:10px 0; }
+.tracker-row > summary { cursor:pointer; }
+.tracker-row > summary::before { content:'▸'; color:var(--text-muted); }
+.tracker-row[open] > summary::before { content:'▾'; }
+.tracker-row > summary span,.tracker-row p,.tracker-times { color:var(--text-secondary); font-size:12px; }
+.tracker-row > summary .outline-badge { margin-inline-start:auto; }
+.tracker-row p { margin:10px 0; }
+.tracker-times { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:5px 12px; }
+.tracker-times dd { margin:0; overflow-wrap:anywhere; }
+.match-tracker > footer { margin-top:10px; }
 .toast b,.toast span { overflow-wrap:anywhere; }
 .desktop-announcement-meta { flex-wrap:wrap; }
 .desktop-announcement-meta time { white-space:nowrap; }

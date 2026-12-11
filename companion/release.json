@@ -1,6 +1,6 @@
 {
-  "product_version": "0.5.2-alpha.21",
-  "manifest_version": "0.5.2.21",
+  "product_version": "0.5.2-alpha.22",
+  "manifest_version": "0.5.2.22",
   "evidence_schema_version": 9,
   "bootstrap_schema_version": 2,
   "bootstrap_compatible_versions": [

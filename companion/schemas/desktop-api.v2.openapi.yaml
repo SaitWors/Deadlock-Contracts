@@ -37,6 +37,34 @@ paths:
       responses:
         '200': {description: Pairing token encrypted locally by the Companion}
         '400': {description: Stable pairing format/expired/used error code}
+  /api/desktop/v1/matches/{match_id}/recover:
+    post:
+      summary: Requeue a missing exact resolver for the authenticated owner's accepted terminal event
+      security:
+        - companionBearer: []
+      parameters:
+        - in: path
+          name: match_id
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Queued the missing resolver or returned its existing schedule unchanged
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [match_id, queued, retry_at, request_id]
+                properties:
+                  match_id: {type: string}
+                  queued: {type: boolean}
+                  retry_at: {type: [string, 'null'], format: date-time}
+                  request_id: {type: [string, 'null']}
+        '401': {description: Companion authentication required}
+        '404': {description: No eligible accepted terminal receipt for this account}
+        '409': {description: Already verified or ineligible for recovery}
+        '422': {description: Invalid Match ID}
+        '429': {description: Recovery rate limit reached}
   /api/desktop/v1/boards/lock:
     post:
       summary: Lock 1–3 canonical server options
@@ -53,4 +81,8 @@ paths:
           schema: {enum: [STANDARD, RANKED, STREET_BRAWL]}
       responses:
         '200': {description: Rerolled and refreshed}
-components: {}
+components:
+  securitySchemes:
+    companionBearer:
+      type: http
+      scheme: bearer

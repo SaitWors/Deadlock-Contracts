@@ -1,7 +1,7 @@
 {
   "product": "Deadlock Contracts Companion",
-  "runtime_version": "0.5.2-alpha.21",
-  "manifest_version": "0.5.2.21",
+  "runtime_version": "0.5.2-alpha.22",
+  "manifest_version": "0.5.2.22",
   "evidence_schema": 9,
   "remediation_base_runtime_version": "0.5.2-alpha.20",
   "remediation_base_manifest_version": "0.5.2.20",
