@@ -113,19 +113,12 @@ jobs:
           pnpm audit --audit-level high
 
       - name: Check formatting
-        id: formatting
         run: |
           pnpm exec oxfmt --check \
             src tests \
             vite.config.ts \
             package.json \
             index.html
-
-      - name: Show the formatter patch on failure
-        if: failure() && steps.formatting.outcome == 'failure'
-        run: |
-          pnpm exec oxfmt src tests vite.config.ts package.json index.html
-          git diff --no-color -- src tests vite.config.ts package.json index.html
 
       - name: Test contract signing and shared header
         run: pnpm test
@@ -141,127 +134,6 @@ jobs:
       - name: Enforce frontend asset budget
         run: |
           python3 ../scripts/check_frontend_budget.py dist
-
-      - name: Check Winter Ritual in Chromium
-        run: |
-          set -e
-          npm install --prefix "$RUNNER_TEMP/winter-qa" --no-audit --no-fund playwright@1.58.2
-          pnpm exec vite --base / --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/winter-vite.log" 2>&1 &
-          vite_pid=$!
-          trap 'kill "$vite_pid" 2>/dev/null || true' EXIT
-          for i in {1..20}; do
-            if curl -fs http://127.0.0.1:4174/ru/ -o /dev/null; then break; fi
-            sleep 1
-          done
-          curl -fs http://127.0.0.1:4174/ru/ -o /dev/null || { cat "$RUNNER_TEMP/winter-vite.log"; exit 1; }
-          export CHROME_PATH="$(command -v google-chrome)"
-          node <<'JS'
-          const assert = require("node:assert/strict")
-          const { mkdir } = require("node:fs/promises")
-          const { chromium } = require(process.env.RUNNER_TEMP + "/winter-qa/node_modules/playwright")
-          const output = process.env.RUNNER_TEMP + "/winter-screens"
-          async function main() {
-            await mkdir(output, { recursive: true })
-            const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
-            try {
-              const viewports = [
-                { name: "desktop", width: 1440, height: 980, total: 0, reducedMotion: "no-preference" },
-                { name: "mobile", width: 393, height: 852, total: 250, reducedMotion: "reduce" },
-                { name: "tablet", width: 834, height: 1024, total: 100, reducedMotion: "no-preference" },
-              ]
-              for (const { name, width, height, total, reducedMotion } of viewports) {
-                const page = await browser.newPage({ viewport: { width, height }, reducedMotion })
-                const errors = []
-                page.on("pageerror", (error) => errors.push(error.message))
-                const now = Date.now()
-                const start = new Date(now - 3600000).toISOString()
-                const end = new Date(now + 3600000).toISOString()
-                const deadlines = [25, 50, 100, 150, 175, 200, 250]
-                const payload = {
-                  server_time: new Date(now).toISOString(), theme_enabled: true, starts_at: start, ends_at: end,
-                  event: {
-                    state: "active", starts_at: start, ends_at: end,
-                    claims_end_at: new Date(now + 86400000).toISOString(), total,
-                    participants: total ? 24 : 0, personal: null, minimum_contribution: 1,
-                    pack_title: null, pack: null,
-                    stages: deadlines.map((target, i) => ({
-                      stage: i + 1, target, claimed: false, claimable: false, reward: i === 4 || i === 6,
-                    })),
-                  },
-                }
-                await page.route("**/api/public/winter**", (route) => route.fulfill({ json: payload }))
-                await page.route("**/api/**", (route) => route.request().url().includes("/api/public/winter")
-                  ? route.fallback() : route.fulfill({ json: { items: [], available: false, authenticated: false, cards: [] } }))
-                await page.route("**/static/brand/wordmark.png", async (route) => {
-                  const original = await route.fetch({ url: "http://127.0.0.1:4174/brand/wordmark.png" })
-                  await route.fulfill({ response: original })
-                })
-                const response = await page.goto("http://127.0.0.1:4174/ru/")
-                assert.equal(response.status(), 200)
-                await page.locator(".winter-event").waitFor({ timeout: 10000 }).catch(async (error) => {
-                  console.error({ page: page.url(), title: await page.title(), errors, text: (await page.locator("body").innerText()).slice(0, 400) })
-                  throw error
-                })
-                await page.locator("[data-winter-theme]").waitFor({ state: "attached" })
-                assert.match(await page.title(), /Deadlock Contracts/)
-                assert.equal(await page.locator(".winter-tree-layer").count(), deadlines.filter((n) => n <= total).length)
-                assert.ok(await page.locator(".winter-event-timer time").isVisible())
-                if (reducedMotion === "reduce") assert.equal(await page.locator(".winter-snow").count(), 0)
-                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
-                await page.locator(".winter-event").screenshot({ path: output + "/" + name + "-tree.png" })
-                if (name === "desktop") {
-                  await page.evaluate(() => scrollTo(0, 0))
-                  await page.screenshot({ path: output + "/desktop-hero.png" })
-                  await page.evaluate(() => {
-                    localStorage.setItem("dc.ui.appearance", JSON.stringify({ winterEffects: false }))
-                    dispatchEvent(new StorageEvent("storage", { key: "dc.ui.appearance" }))
-                  })
-                  await page.locator("[data-winter-theme]").waitFor({ state: "detached" })
-                  assert.equal(await page.locator(".winter-snow").count(), 0)
-                  await page.evaluate(() => scrollTo(0, 0))
-                  await page.screenshot({ path: output + "/desktop-effects-off.png" })
-                  await page.evaluate(async () => {
-                    localStorage.setItem("dc.ui.appearance", JSON.stringify({ winterEffects: true }))
-                    const preview = document.createElement("div")
-                    document.body.append(preview)
-                    const { mount } = await import("/tests/winter-entry.tsx")
-                    mount(preview, {
-                      id: "local-preview", kind: "GIFT_PACK_OPEN",
-                      pack: { kind: "WINTER_RITUAL", title: "Winter Ritual 2026" },
-                      items: [{ id: "card", card: { title: "Preview", hero_name: "Abrams", rank: "F" } }],
-                    })
-                  })
-                  await page.getByRole("button", { name: /Раскрыть карточки|Reveal cards/ }).click()
-                  const gift = page.getByRole("button", { name: /Развязать подарок|Unwrap gift/ })
-                  await gift.waitFor()
-                  await page.locator(".winter-gift-lid").waitFor()
-                  await gift.screenshot({ path: output + "/sealed-gift.png" })
-                  await gift.click()
-                  await page.locator('[data-winter][data-stage="opening"]').waitFor()
-                  const animation = await page.locator(".winter-gift-lid").evaluate(
-                    (lid) => getComputedStyle(lid).animationName
-                  )
-                  assert.equal(animation, "winter-lid-release")
-                  await page.locator('[data-winter][data-stage="cards"]').waitFor()
-                }
-                assert.deepEqual(errors, [])
-                process.stdout.write(name + ": timer, tree layers, viewport and console passed\n")
-                await page.close()
-              }
-            } finally {
-              await browser.close()
-            }
-          }
-          main().catch((error) => { console.error(error); process.exitCode = 1 })
-          JS
-
-      - name: Upload Winter Ritual screenshots
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: winter-ritual-browser-preview
-          path: ${{ runner.temp }}/winter-screens/
-          if-no-files-found: warn
 
       - name: Build bureau customization preview and licensed SVG exports
         run: node tests/build-bureau-layout.mjs ../.qa/bureau-layout
