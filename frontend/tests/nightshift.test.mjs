@@ -205,6 +205,7 @@ test("motion settings migrate defaults, override system motion, and keep quality
     motion: "OFF",
     effectsQuality: "FULL",
     packSound: false,
+    winterEffects: true,
   })
 
   await selectPreference(r, motion, "SYSTEM")

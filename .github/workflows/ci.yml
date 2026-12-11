@@ -194,6 +194,7 @@ jobs:
                 assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
                 await page.locator(".winter-event").screenshot({ path: output + "/" + name + "-tree.png" })
                 if (name === "desktop") {
+                  await page.evaluate(() => scrollTo(0, 0))
                   await page.screenshot({ path: output + "/desktop-hero.png" })
                   await page.evaluate(() => {
                     localStorage.setItem("dc.ui.appearance", JSON.stringify({ winterEffects: false }))
@@ -203,6 +204,28 @@ jobs:
                   assert.equal(await page.locator(".winter-snow").count(), 0)
                   await page.evaluate(() => scrollTo(0, 0))
                   await page.screenshot({ path: output + "/desktop-effects-off.png" })
+                  await page.evaluate(async () => {
+                    localStorage.setItem("dc.ui.appearance", JSON.stringify({ winterEffects: true }))
+                    const preview = document.createElement("div")
+                    document.body.append(preview)
+                    const { mount } = await import("/static/tests/winter-entry.tsx")
+                    mount(preview, {
+                      id: "local-preview", kind: "GIFT_PACK_OPEN",
+                      pack: { kind: "WINTER_RITUAL", title: "Winter Ritual 2026" },
+                      items: [{ id: "card", card: { title: "Preview", hero_name: "Abrams", rank: "F" } }],
+                    })
+                  })
+                  await page.getByRole("button", { name: /Раскрыть карточки|Reveal cards/ }).click()
+                  const gift = page.getByRole("button", { name: /Развязать подарок|Unwrap gift/ })
+                  await gift.waitFor()
+                  await gift.screenshot({ path: output + "/sealed-gift.png" })
+                  await gift.click()
+                  await page.locator('[data-winter][data-stage="opening"]').waitFor()
+                  const animation = await page.locator(".winter-gift-lid").evaluate(
+                    (lid) => getComputedStyle(lid).animationName
+                  )
+                  assert.equal(animation, "winter-lid-release")
+                  await page.locator('[data-winter][data-stage="cards"]').waitFor()
                 }
                 assert.deepEqual(errors, [])
                 process.stdout.write(name + ": timer, tree layers, viewport and console passed\n")

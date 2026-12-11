@@ -86,7 +86,7 @@ export function WinterProvider({ children }: { children: ReactNode }) {
     abort.current?.abort()
     const controller = new AbortController()
     abort.current = controller
-    const timeout = window.setTimeout(() => controller.abort(), 12000)
+    const timeout = window.setTimeout(() => controller.abort(), 8000)
     void request<WinterStatus>("/api/public/winter", "", { signal: controller.signal })
       .then((payload) => {
         if (controller.signal.aborted) return

@@ -57,7 +57,7 @@ export default function WinterGift() {
       <span className="winter-gift-sparks">
         {sparks.map(([x, y], index) => (
           <i
-            key={x}
+            key={`${x}:${y}`}
             style={
               {
                 "--spark-x": `${x * 1.8}px`,

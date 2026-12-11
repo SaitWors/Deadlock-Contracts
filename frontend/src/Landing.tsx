@@ -442,6 +442,7 @@ export default function Landing() {
                 </a>
               </div>
             </section>
+            <WinterHome />
             <section
               className="ritual-principles ritual-container"
               aria-label={ru ? "Как работает прогресс" : "How progression works"}
@@ -482,7 +483,6 @@ export default function Landing() {
               ))}
             </section>
             {board}
-            <WinterHome />
             <section className="ritual-daily ritual-container" aria-labelledby="daily-title">
               <CollectionPreview language={language} />
               <div>
