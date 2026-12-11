@@ -41,12 +41,13 @@ function Drafts({ meta, csrf, onChanged }: { meta: Meta; csrf: string; onChanged
   const { language } = useLanguage()
   const ru = language === "ru"
   const [offset, setOffset] = useState(0)
+  const [winter, setWinter] = useState(false)
   const [editing, setEditing] = useState<Card | "new" | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const cards = useResource<{ items: Card[]; total: number }>(
-    `/api/archive/cards?mine=true&offset=${offset}`,
+    `/api/archive/cards?mine=true&offset=${offset}${winter ? "&winter=true" : ""}`,
   )
   const action = async (card: Card, next: "submit" | "withdraw" | "remove") => {
     setBusy(true)
@@ -106,12 +107,26 @@ function Drafts({ meta, csrf, onChanged }: { meta: Meta; csrf: string; onChanged
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
+      {meta.can_manage_winter && !editing && (
+        <label className="archive-check">
+          <input
+            type="checkbox"
+            checked={winter}
+            onChange={(event) => {
+              setWinter(event.target.checked)
+              setOffset(0)
+            }}
+          />
+          {ru ? "Только Winter 2026" : "Winter 2026 only"}
+        </label>
+      )}
       {editing ? (
         <CardStudio
           key={editing === "new" ? "new" : `${editing.id}:${editing.revision}`}
           card={editing === "new" ? undefined : editing}
           meta={meta}
           csrf={csrf}
+          allowSeason
           onCancel={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)

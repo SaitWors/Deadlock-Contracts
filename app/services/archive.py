@@ -90,6 +90,8 @@ def card_payload(card, *, private=False, staff=False, battle=None):
     result.update(category="BASE" if card.rank == "EX" else "HERO", battle_eligible=False)
     result.update(battle or {})
     result["release_poster"] = is_release_poster(card)
+    if card.season:
+        result["season"] = card.season
     prefix = "/api/admin/archive/cards" if staff else "/api/archive/cards"
     result["image_url"] = f"{prefix}/{card.id}/image?r={card.revision}" if card.image_digest else None
     result["published_at"] = aware(card.published_at).isoformat() if card.published_at else None
@@ -111,6 +113,9 @@ def set_design(card, payload):
         raise HTTPException(422, "Ранг EX предназначен для баз покровителей / EX is reserved for patron bases")
     for field in ("hero", "rank", "title", "description", "artist", "source_url", "rights_confirmed", "crop_x", "crop_y", "zoom"):
         setattr(card, field, getattr(payload, field))
+    card.season = getattr(payload, "season", None)
+    if card.season and payload.rank not in HERO_RANKS:
+        raise HTTPException(422, "Выберите сезонную карточку героя / Choose a seasonal hero card")
     card.banner_artwork = payload.banner_artwork and payload.rights_confirmed and payload.hero in HEROES
     if payload.image is not None:
         card.image_data = image_bytes(payload.image)

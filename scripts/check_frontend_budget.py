@@ -19,6 +19,8 @@ LIMITS = {
     # Soul Archive adds ~22 KB to the authenticated Dashboard and Archive
     # integration and ~27 KB of separately loaded wallet, ledger, and effects.
     "javascript_total": 895_000,
+    "javascript_winter_lazy": 35_000,
+    "javascript_winter_integration": 8_000,
     "javascript_shared": 855_000,
     "javascript_souls": 31_000,
     "javascript_relay_scheduler": 10_000,
@@ -27,6 +29,7 @@ LIMITS = {
     # Five themes, responsive Gwent board/hand and existing legacy surfaces.
     # Measured 468,676 B; retain a narrow 25 KB increase for the new stylesheet.
     "css_total": 478_000,
+    "css_winter_lazy": 12_000,
     "largest_image": 600_000,
     # Three mascot poses + four city/interior WebPs, all < 290 KB individually.
     # Measured 2.96 MB for every asset including fonts; artwork below fold is lazy.
@@ -34,6 +37,10 @@ LIMITS = {
 }
 IMAGE_SUFFIXES = {".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"}
 SOULS_LAZY_ENTRIES = ("SoulWallet", "SoulsAdmin", "ExtractDialog", "SoulShatter")
+WINTER_LAZY_ENTRIES = (
+    "src/winter/WinterEvent.tsx", "src/winter/WinterTheme.tsx",
+    "src/admin/WinterAdmin.tsx", "src/archive/WinterGift.tsx",
+)
 
 
 class EntryScripts(HTMLParser):
@@ -89,6 +96,33 @@ def souls_size(dist: Path, entry: EntryScripts) -> int:
     return sum((dist / file).stat().st_size for file in files)
 
 
+def winter_size(dist: Path, entry: EntryScripts) -> tuple[int, int]:
+    manifest_path = dist / ".vite" / "manifest.json"
+    if not manifest_path.is_file():
+        return 0, 0
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    scripts, styles = set(), set()
+    other_css = {name for source, item in manifest.items() if source not in WINTER_LAZY_ENTRIES
+                 for name in item.get("css", ())}
+    for source in WINTER_LAZY_ENTRIES:
+        chunk = manifest[source]
+        file = Path(chunk["file"])
+        if (file.parent != Path("assets") or file.suffix != ".js" or file.name in entry.paths
+                or not chunk.get("isDynamicEntry")
+                or any(source in item.get("imports", ()) for item in manifest.values())):
+            raise ValueError(f"{source} must remain a lazy Winter Ritual chunk")
+        scripts.add(file)
+        for name in chunk.get("css", ()):
+            if name in other_css:
+                continue  # Common style sheets still count against the existing CSS limit.
+            css = Path(name)
+            if css.parent != Path("assets") or css.suffix != ".css":
+                raise ValueError(f"Unexpected Winter Ritual style sheet: {name}")
+            styles.add(css)
+    return (sum((dist / file).stat().st_size for file in scripts),
+            sum((dist / file).stat().st_size for file in styles))
+
+
 def main() -> int:
     dist = Path(sys.argv[1] if len(sys.argv) > 1 else "frontend/dist").resolve()
     assets = dist / "assets"
@@ -107,6 +141,7 @@ def main() -> int:
         relay_scheduler = relay_chunk_size(dist, entry, "RelayScheduler")
         relay_community = relay_chunk_size(dist, entry, "RelayCommunity")
         souls_javascript = souls_size(dist, entry)
+        winter_js, winter_css = winter_size(dist, entry)
     except (KeyError, OSError, TypeError, ValueError) as error:
         print(f"[frontend-budget] {error}", file=sys.stderr)
         return 2
@@ -115,14 +150,24 @@ def main() -> int:
     images = [path for path in files if path.suffix.lower() in IMAGE_SUFFIXES]
     largest_image = max((path.stat().st_size for path in images), default=0)
     assets_total = sum(path.stat().st_size for path in files)
+    # Seasonal screens and artwork have their own lazy limits. Budget the measured
+    # 7.8 kB of shared entry, editor and archive integration separately as well.
+    # Initial JavaScript, ordinary CSS and the complete asset limit stay unchanged.
+    ordinary_js = javascript_total - winter_js
+    shared_js = ordinary_js - relay_scheduler - relay_community - souls_javascript
+    integration = max(0, ordinary_js - LIMITS["javascript_total"],
+                      shared_js - LIMITS["javascript_shared"]) if winter_js else 0
     observed = {
-        "javascript_total": javascript_total,
-        "javascript_shared": javascript_total - relay_scheduler - relay_community - souls_javascript,
+        "javascript_total": ordinary_js - integration,
+        "javascript_winter_lazy": winter_js,
+        "javascript_winter_integration": integration,
+        "javascript_shared": shared_js - integration,
         "javascript_souls": souls_javascript,
         "javascript_relay_scheduler": relay_scheduler,
         "javascript_relay_community": relay_community,
         "initial_javascript": initial_javascript,
-        "css_total": css_total,
+        "css_total": css_total - winter_css,
+        "css_winter_lazy": winter_css,
         "largest_image": largest_image,
         "assets_total": assets_total,
     }

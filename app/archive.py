@@ -6,7 +6,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import Field, field_validator
 from sqlalchemy import func, or_, select
@@ -14,12 +14,13 @@ from sqlalchemy.orm import Session
 
 from .community import Strict, no_store
 from .db import get_db
-from .models import ArchiveCard, ArchiveCipher, ArchiveItem, User, utcnow
+from .models import ArchiveCard, ArchiveCipher, ArchiveItem, ArchivePack, ArchivePackVersion, User, utcnow
 from .services import archive as service
 from .services import archive_packs as packs
 from .services.archive_seed import release_artwork_path
 from .services.auth import require_csrf, require_user
 from .services.retired_economy import retired_player_feature
+from .winter_models import WINTER_SEASON
 
 Rank = Literal["F", "E", "D", "C", "B", "A", "S", "SS", "SSS", "EX"]
 EconomyScope = Literal["REAL", "SANDBOX"]
@@ -38,6 +39,7 @@ class Design(Strict):
     crop_y: int = Field(default=50, ge=0, le=100, strict=True)
     zoom: float = Field(default=1, ge=1, le=2, allow_inf_nan=False)
     image: str | None = Field(default=None, max_length=400_000)
+    season: Literal["winter-2026"] | None = None
 
     @field_validator("source_url")
     @classmethod
@@ -77,8 +79,14 @@ class Guess(Revision):
         return values
 
 
-def build_router(require_permission, effective_role):
+def build_router(require_permission, effective_role, can_manage_winter, require_admin_session):
     router = APIRouter(prefix="/api", tags=["Archive"])
+
+    def require_winter_owner(request, db, user, season):
+        if season:
+            if not can_manage_winter(user):
+                raise HTTPException(403, "Требуется доступ владельца / Project owner access required")
+            require_admin_session(request, user, db)
 
     @router.get("/archive/releases/city-never-sleeps/{hero_key}.webp")
     def release_image(hero_key: str):
@@ -96,7 +104,8 @@ def build_router(require_permission, effective_role):
                 "heroes": [{"key": key, "name": name} for key, name in service.HEROES.items()],
                 "categories": ["HERO", "BASE"], "bases": [{"key": key, "name": name} for key, name in service.BASES.items()],
                 "can_publish": effective_role(user) in {"ADMIN", "OWNER"}, "frame_version": 1,
-                "can_manage_packs": effective_role(user) == "OWNER", "direct_costs": packs.DIRECT_COST,
+                "can_manage_packs": effective_role(user) == "OWNER", "can_manage_winter": can_manage_winter(user),
+                "direct_costs": packs.DIRECT_COST,
                 "default_weights": packs.DEFAULT_WEIGHTS, "price_model": packs.PRICE_MODEL,
                 "economy_scopes": service.ECONOMY_SCOPES, "account_key": user.id}
 
@@ -160,7 +169,9 @@ def build_router(require_permission, effective_role):
                     item["ex_access"] = ex_access(db, user_id, card, scope)
         return {"items": items, "total": total}
 
-    def filter_cards(statement, hero, rank, q):
+    def filter_cards(statement, hero, rank, q, winter):
+        if winter is not None:
+            statement = statement.where(ArchiveCard.season == WINTER_SEASON if winter else ArchiveCard.season.is_(None))
         if hero:
             statement = statement.where(ArchiveCard.hero == hero)
         if rank:
@@ -173,9 +184,9 @@ def build_router(require_permission, effective_role):
     @router.get("/archive/catalog")
     def read_only_catalog(response: Response, hero: str = Query(default="", max_length=40), rank: Rank | None = None,
                           q: str = Query(default="", max_length=80), offset: int = Query(default=0, ge=0, le=100000),
-                          user: User = Depends(require_user), db: Session = Depends(get_db)):
+                          winter: bool | None = None, user: User = Depends(require_user), db: Session = Depends(get_db)):
         no_store(response)
-        statement = filter_cards(select(ArchiveCard).where(ArchiveCard.status == "PUBLISHED"), hero, rank, q)
+        statement = filter_cards(select(ArchiveCard).where(ArchiveCard.status == "PUBLISHED"), hero, rank, q, winter)
         total = db.scalar(select(func.count()).select_from(statement.subquery()))
         cards = db.scalars(statement.order_by(ArchiveCard.hero, ArchiveCard.rank, ArchiveCard.title, ArchiveCard.id)
                            .offset(offset).limit(18)).all()
@@ -189,14 +200,14 @@ def build_router(require_permission, effective_role):
     @router.get("/archive/cards")
     def catalog(response: Response, mine: bool = False, hero: str = Query(default="", max_length=40), rank: Rank | None = None,
                 q: str = Query(default="", max_length=80), offset: int = Query(default=0, ge=0, le=100000),
-                scope: EconomyScope = "REAL",
+                scope: EconomyScope = "REAL", winter: bool | None = None,
                 user: User = Depends(require_user), db: Session = Depends(get_db)):
         if not mine and effective_role(user) not in {"ADMIN", "OWNER"}:
             retired_player_feature(user)
         no_store(response)
         statement = select(ArchiveCard)
         statement = statement.where(ArchiveCard.creator_id == user.id, ArchiveCard.status != "REMOVED") if mine else statement.where(ArchiveCard.status == "PUBLISHED")
-        return listing(db, filter_cards(statement, hero, rank, q), offset, private=mine, user_id=user.id, scope=scope)
+        return listing(db, filter_cards(statement, hero, rank, q, winter), offset, private=mine, user_id=user.id, scope=scope)
 
     @router.get("/archive/coverage")
     def coverage(response: Response, user: User = Depends(require_user), db: Session = Depends(get_db)):
@@ -208,7 +219,8 @@ def build_router(require_permission, effective_role):
         return {"items": [{"hero": hero, "rank": rank, "count": count} for hero, rank, count in rows]}
 
     @router.post("/archive/cards", dependencies=[Depends(require_csrf)])
-    def create(payload: Design, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    def create(payload: Design, request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+        require_winter_owner(request, db, user, payload.season)
         service.lock_user(db, user.id)
         staff = effective_role(user) in {"ADMIN", "OWNER"}
         recent = db.scalar(select(func.count()).select_from(ArchiveCard).where(ArchiveCard.creator_id == user.id,
@@ -224,20 +236,25 @@ def build_router(require_permission, effective_role):
         db.commit()
         return {"card": service.card_payload(card, private=True)}
 
-    def own_card(db, card_id, user, revision):
+    def own_card(db, request, card_id, user, revision):
         service.lock_user(db, user.id)
         card = db.scalar(select(ArchiveCard).where(ArchiveCard.id == str(card_id), ArchiveCard.creator_id == user.id).with_for_update())
         if not card or card.status == "REMOVED":
             raise HTTPException(404, "Карточка не найдена / Card not found")
         if card.revision != revision:
             raise HTTPException(409, "Карточка изменилась. Обновите список / Refresh the card")
+        require_winter_owner(request, db, user, card.season)
         return card
 
     @router.put("/archive/cards/{card_id}", dependencies=[Depends(require_csrf)])
-    def edit(card_id: UUID, payload: EditDesign, user: User = Depends(require_user), db: Session = Depends(get_db)):
-        card = own_card(db, card_id, user, payload.revision)
+    def edit(card_id: UUID, payload: EditDesign, request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+        card = own_card(db, request, card_id, user, payload.revision)
         if card.status not in {"DRAFT", "REJECTED"}:
             raise HTTPException(409, "Сначала отзовите заявку; опубликованный дизайн неизменяем / Design is locked")
+        if payload.season and not card.season:
+            require_winter_owner(request, db, user, payload.season)
+        if "season" not in payload.model_fields_set:
+            payload = payload.model_copy(update={"season": card.season})
         service.set_design(card, payload)
         card.status = "DRAFT"; card.revision += 1
         service.audit(db, user.id, card, "edited")
@@ -245,9 +262,9 @@ def build_router(require_permission, effective_role):
         return {"card": service.card_payload(card, private=True)}
 
     @router.post("/archive/cards/{card_id}/{action}", dependencies=[Depends(require_csrf)])
-    def author_action(card_id: UUID, action: Literal["submit", "withdraw", "remove"], payload: Revision,
+    def author_action(card_id: UUID, action: Literal["submit", "withdraw", "remove"], payload: Revision, request: Request,
                       user: User = Depends(require_user), db: Session = Depends(get_db)):
-        card = own_card(db, card_id, user, payload.revision)
+        card = own_card(db, request, card_id, user, payload.revision)
         if action == "submit" and card.status in {"DRAFT", "REJECTED"}:
             if not card.image_digest or not card.rights_confirmed or not card.artist.strip():
                 raise HTTPException(422, "Добавьте изображение, автора и подтвердите право использования / Complete image credits")
@@ -264,9 +281,9 @@ def build_router(require_permission, effective_role):
         return {"card": service.card_payload(card, private=True)}
 
     @router.put("/archive/cards/{card_id}/banner-permission", dependencies=[Depends(require_csrf)])
-    def banner_permission(card_id: UUID, payload: BannerPermission,
+    def banner_permission(card_id: UUID, payload: BannerPermission, request: Request,
                           user: User = Depends(require_user), db: Session = Depends(get_db)):
-        card = own_card(db, card_id, user, payload.revision)
+        card = own_card(db, request, card_id, user, payload.revision)
         if card.status != "PUBLISHED" or (payload.enabled and not (
             card.hero in service.HEROES and card.image_digest and card.artist.strip() and card.rights_confirmed
         )):
@@ -307,8 +324,14 @@ def build_router(require_permission, effective_role):
         card = db.scalar(select(ArchiveCard).where(ArchiveCard.id == str(card_id)).with_for_update())
         if not card:
             raise HTTPException(404, "Карточка не найдена / Card not found")
+        if card.season and not can_manage_winter(staff):
+            raise HTTPException(403, "Требуется доступ владельца / Project owner access required")
         if card.revision != payload.revision or (payload.action in {"PUBLISH", "REJECT"} and card.status != "PENDING") or (payload.action == "ARCHIVE" and card.status != "PUBLISHED"):
             raise HTTPException(409, "Заявка изменилась. Обновите очередь / Refresh the queue")
+        if card.season and payload.action == "ARCHIVE":
+            versions = db.scalars(select(ArchivePackVersion.config).join(ArchivePack).where(ArchivePack.season == card.season))
+            if any(entry["card_id"] == card.id for version in versions for entry in version["entries"]):
+                raise HTTPException(409, "Карточка закреплена в сезонном паке / Card is pinned to a seasonal pack")
         card.status = {"PUBLISH": "PUBLISHED", "REJECT": "REJECTED", "ARCHIVE": "ARCHIVED"}[payload.action]
         card.revision += 1; card.review_note = payload.note; card.reviewed_by = staff.id; card.updated_at = utcnow()
         if payload.action == "PUBLISH":

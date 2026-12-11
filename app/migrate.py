@@ -6,7 +6,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect
 
-from . import models  # noqa: F401
+from . import models, winter_models  # noqa: F401
 from .db import Base, engine
 
 

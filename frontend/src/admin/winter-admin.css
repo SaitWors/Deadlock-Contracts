@@ -1,0 +1,4 @@
+.winter-admin-form { margin-top: 12px; }
+.winter-admin-stats { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.winter-admin-milestones { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
+.winter-admin-milestones > div { border: 1px solid currentColor; padding: 8px; }

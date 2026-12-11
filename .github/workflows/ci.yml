@@ -231,10 +231,10 @@ jobs:
       - name: Verify free daily pack concurrency and UTC replay
         run: python scripts/ci_daily_pack_smoke.py
 
-      - name: Verify Souls inventory, envelope and reward concurrency
+      - name: Verify Souls and Winter Ritual concurrency
         env:
           SOULS_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
-        run: python -m pytest -q -p no:cacheprovider tests/test_souls_postgres.py
+        run: python -m pytest -q -p no:cacheprovider tests/test_souls_postgres.py tests/test_winter_postgres.py
 
       - name: Verify historical pack accounting concurrency
         run: python scripts/ci_pack_smoke.py

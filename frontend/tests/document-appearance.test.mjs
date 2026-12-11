@@ -104,6 +104,7 @@ test("standalone theme switches preserve manual preferences and update Ritual br
     motion: false,
     effectsQuality: "LITE",
     packSound: true,
+    winterEffects: false,
   })
   const select = doc.querySelector("select")
   for (const [theme, color] of Object.entries({
@@ -123,6 +124,7 @@ test("standalone theme switches preserve manual preferences and update Ritual br
       motion: "OFF",
       effectsQuality: "LITE",
       packSound: true,
+      winterEffects: false,
     })
   }
   dom.window.close()

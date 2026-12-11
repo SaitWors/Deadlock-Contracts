@@ -26,6 +26,7 @@ from .services import owner_rewards
 from .services.archive import lock_user
 from .services.auth import require_csrf, require_user
 from .services.retired_economy import retired_player_feature
+from .winter_models import WINTER_PACK_KIND, WINTER_SEASON
 
 
 class Entry(Strict):
@@ -34,10 +35,10 @@ class Entry(Strict):
 
 
 class PackDesign(Strict):
-    kind: Literal["LEGACY", "NIGHT_ENVELOPE", "SPECIAL_FOLDER"] = "LEGACY"
+    kind: Literal["LEGACY", "NIGHT_ENVELOPE", "SPECIAL_FOLDER", "WINTER_RITUAL"] = "LEGACY"
     title: str = Field(min_length=2, max_length=80)
     description: str = Field(default="", max_length=600)
-    price: int = Field(ge=1, le=100000, strict=True)
+    price: int = Field(ge=0, le=100000, strict=True)
     draws: int = Field(ge=1, le=5, strict=True)
     entries: list[Entry] = Field(min_length=1, max_length=400)
     active: bool = False
@@ -142,8 +143,12 @@ class Favorite(Strict):
     scope: EconomyScope = "REAL"
 
 
-def build_router(require_permission, effective_role, require_reward_owner):
+def build_router(require_permission, effective_role, require_reward_owner, can_manage_winter):
     router = APIRouter(prefix="/api", tags=["Archive packs"])
+
+    def require_winter_owner(user):
+        if not can_manage_winter(user):
+            raise HTTPException(403, "Требуется доступ владельца / Project owner access required")
 
     @router.get("/public/archive/preview")
     def public_daily_preview(response: Response, db: Session = Depends(get_db)):
@@ -162,7 +167,7 @@ def build_router(require_permission, effective_role, require_reward_owner):
     def packs(db, offset, *, owner=False, user_id=None, scope="REAL"):
         statement = select(ArchivePack)
         if not owner:
-            statement = statement.where(ArchivePack.active.is_(True))
+            statement = statement.where(ArchivePack.active.is_(True), ArchivePack.season.is_(None))
         total = db.scalar(select(func.count()).select_from(statement.subquery()))
         rows = db.scalars(statement.order_by(ArchivePack.created_at.desc(), ArchivePack.id).offset(offset).limit(8)).all()
         return {"items": [service.pack_payload(db, row, user_id=user_id, scope=scope) for row in rows], "total": total}
@@ -205,7 +210,7 @@ def build_router(require_permission, effective_role, require_reward_owner):
                 user: User = Depends(require_user), db: Session = Depends(get_db)):
         no_store(response)
         pack = db.get(ArchivePack, str(pack_id))
-        if not pack or (not pack.active and effective_role(user) != "OWNER"):
+        if not pack or (pack.season and not can_manage_winter(user)) or (not pack.active and effective_role(user) != "OWNER"):
             raise HTTPException(404, "Pack not found")
         return {"pack": service.pack_payload(db, pack, detailed=True, user_id=user.id, scope=scope)}
 
@@ -220,11 +225,11 @@ def build_router(require_permission, effective_role, require_reward_owner):
     @router.get("/archive/inventory")
     def inventory(response: Response, hero: str = Query(default="", max_length=40), rank: Rank | None = None,
                   q: str = Query(default="", max_length=80), offset: int = Query(default=0, ge=0, le=100000),
-                  favorites_only: bool = False, duplicates_only: bool = False,
+                  favorites_only: bool = False, duplicates_only: bool = False, winter: bool = False,
                   scope: EconomyScope = "REAL",
                   user: User = Depends(require_user), db: Session = Depends(get_db)):
         no_store(response)
-        return service.inventory(db, user.id, hero, rank, q, offset, favorites_only, scope, duplicates_only)
+        return service.inventory(db, user.id, hero, rank, q, offset, favorites_only, scope, duplicates_only, winter=winter)
 
     @router.get("/archive/favorites")
     def favorites(response: Response, scope: EconomyScope = "REAL",
@@ -315,6 +320,8 @@ def build_router(require_permission, effective_role, require_reward_owner):
 
     @router.post("/owner/archive/packs/preview", dependencies=[Depends(require_csrf)])
     def preview(payload: PackDesign, owner: User = Depends(require_permission("packs.manage")), db: Session = Depends(get_db)):
+        if payload.kind == WINTER_PACK_KIND:
+            require_winter_owner(owner)
         config = service.configuration(db, payload)
         is_v2 = config.get("rule_version") == service.pack_rules.RULE_VERSION
         return {"recommendation": service.v2_recommendation(config) if is_v2 else service.recommendation(config["entries"], config["draws"]),
@@ -322,9 +329,13 @@ def build_router(require_permission, effective_role, require_reward_owner):
 
     @router.post("/owner/archive/packs", dependencies=[Depends(require_csrf)])
     def create(payload: PackDesign, owner: User = Depends(require_permission("packs.manage")), db: Session = Depends(get_db)):
+        winter = payload.kind == WINTER_PACK_KIND
+        if winter:
+            require_winter_owner(owner)
         lock_user(db, owner.id)
         config = service.configuration(db, payload)
-        pack = ArchivePack(creator_id=owner.id, active=payload.active, starter=payload.starter)
+        pack = ArchivePack(creator_id=owner.id, active=payload.active, starter=payload.starter,
+                           season=WINTER_SEASON if winter else None)
         db.add(pack)
         db.flush()
         version = ArchivePackVersion(pack_id=pack.id, revision=1, config=config)
@@ -342,8 +353,12 @@ def build_router(require_permission, effective_role, require_reward_owner):
         if pack.revision != payload.revision:
             raise HTTPException(409, "Конверт изменился. Обновите редактор / Refresh pack editor")
         previous = service.pack_version(db, pack)
-        if "kind" not in payload.model_fields_set and previous.config.get("kind") in service.pack_rules.PRESETS:
+        if "kind" not in payload.model_fields_set and previous.config.get("kind") in (*service.pack_rules.PRESETS, WINTER_PACK_KIND):
             payload = payload.model_copy(update={"kind": previous.config["kind"]})
+        if pack.season or payload.kind == WINTER_PACK_KIND:
+            require_winter_owner(owner)
+            if bool(pack.season) != (payload.kind == WINTER_PACK_KIND):
+                raise HTTPException(422, "Тип сезонного пака нельзя изменить / Seasonal pack type is fixed")
         config = service.configuration(db, payload)
         pack.revision += 1
         pack.active, pack.starter, pack.updated_at = payload.active, payload.starter, utcnow()
@@ -359,6 +374,8 @@ def build_router(require_permission, effective_role, require_reward_owner):
         pack = db.scalar(select(ArchivePack).where(ArchivePack.id == str(pack_id)).with_for_update())
         if not pack or pack.revision != payload.revision:
             raise HTTPException(409, "Обновите конверт / Refresh pack")
+        if pack.season:
+            require_winter_owner(owner)
         previous = service.pack_version(db, pack)
         pack.active = False
         pack.revision += 1

@@ -45,3 +45,8 @@ html[data-theme] figure.archive-card[data-full-artwork] .archive-card-edition,
 html[data-theme] figure.archive-card[data-full-artwork] figcaption :is(small,strong) { color: var(--ns-ink); }
 .dossier-card-showcase { padding: 22px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; }
 @media(max-width:600px) { .dossier-card-showcase { grid-template-columns:repeat(2,minmax(0,1fr)); padding:16px; gap:12px; } }
+.archive-card[data-season="winter-2026"] .archive-card-edition {
+  background: #193438;
+  color: #f0dfc0;
+  box-shadow: inset 0 0 0 1px #9c8058;
+}

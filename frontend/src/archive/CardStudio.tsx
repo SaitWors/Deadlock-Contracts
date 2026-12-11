@@ -13,12 +13,14 @@ export default function CardStudio({
   csrf,
   onSaved,
   onCancel,
+  allowSeason = false,
 }: {
   card?: Card
   meta: Meta
   csrf: string
   onSaved: (card: Card) => void
   onCancel: () => void
+  allowSeason?: boolean
 }) {
   const { language } = useLanguage()
   const ru = language === "ru"
@@ -34,6 +36,7 @@ export default function CardStudio({
     crop_x: card?.crop_x ?? 50,
     crop_y: card?.crop_y ?? 50,
     zoom: card?.zoom || 1,
+    season: card?.season ?? null,
   })
   const [image, setImage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -102,6 +105,18 @@ export default function CardStudio({
         {card?.review_note && <p className="archive-review-note">{card.review_note}</p>}
         {error && <p role="alert">{error}</p>}
         <fieldset disabled={busy}>
+          {allowSeason && meta.can_manage_winter && !base && (
+            <label className="archive-check">
+              <input
+                type="checkbox"
+                checked={Boolean(form.season)}
+                onChange={(event) =>
+                  change({ season: event.target.checked ? "winter-2026" : null })
+                }
+              />
+              {ru ? "Карточка коллекции Winter 2026" : "Winter 2026 collection card"}
+            </label>
+          )}
           {!!meta.bases?.length && (
             <label>
               {ru ? "Тип карточки" : "Card type"}
@@ -110,6 +125,7 @@ export default function CardStudio({
                 onChange={(event) =>
                   change({
                     rank: event.target.value === "BASE" ? "EX" : "F",
+                    season: event.target.value === "BASE" ? null : form.season,
                     hero: event.target.value === "BASE" ? meta.bases![0].key : meta.heroes[0].key,
                   })
                 }

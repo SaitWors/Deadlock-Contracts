@@ -12,11 +12,13 @@ export default function CatalogPage({ meta }: { meta: Meta }) {
   const ru = language === "ru"
   const [hero, setHero] = useState("")
   const [rank, setRank] = useState("")
+  const [winter, setWinter] = useState(false)
   const [query, setQuery] = useState("")
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
   const params = new URLSearchParams({ offset: String(offset), hero, q: search })
   if (rank) params.set("rank", rank)
+  if (winter) params.set("winter", "true")
   const catalog = useResource<Catalog>(`/api/archive/catalog?${params}`)
   const foundLabel = ru ? "Найдено карточек" : "Cards found"
 
@@ -65,6 +67,17 @@ export default function CatalogPage({ meta }: { meta: Meta }) {
         <label>
           {ru ? "Название или автор" : "Title or artist"}
           <input value={query} maxLength={80} onChange={(event) => setQuery(event.target.value)} />
+        </label>
+        <label className="archive-check">
+          <input
+            type="checkbox"
+            checked={winter}
+            onChange={(event) => {
+              setWinter(event.target.checked)
+              setOffset(0)
+            }}
+          />
+          {ru ? "Только Winter 2026" : "Winter 2026 only"}
         </label>
         <button type="submit">{ru ? "Найти" : "Search"}</button>
       </form>

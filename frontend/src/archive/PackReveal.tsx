@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react"
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from "react"
 import Icon from "../icons/Icon"
 import { useLanguage } from "../i18n"
 import { useAppearance, useEffectsQuality, useReducedMotion } from "../Appearance"
@@ -11,6 +19,9 @@ import { PACK_REVEAL_PROFILE, revealProfile, type RevealProfile } from "./reveal
 import { RANKS, type Receipt } from "./types"
 import "./pack-reveal.css"
 import "./nightshift-archive.css"
+
+const loadWinterGift = () => import("./WinterGift")
+const WinterGift = lazy(loadWinterGift)
 
 type Stage = "sealed" | "opening" | "cards" | "results"
 type Flight = {
@@ -29,14 +40,17 @@ const STAGGER_MS = 70
 export default function PackReveal({
   receipt,
   favorites,
+  preview = false,
 }: {
   receipt: Receipt
   favorites?: FavoriteControls
+  preview?: boolean
 }) {
   const { language } = useLanguage()
   const ru = language === "ru"
   const reduced = useReducedMotion()
   const { appearance } = useAppearance()
+  const winter = receipt.pack?.kind === "WINTER_RITUAL" && appearance.winterEffects
   const dialogRef = useRef<HTMLDialogElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const sealRef = useRef<HTMLButtonElement>(null)
@@ -138,7 +152,7 @@ export default function PackReveal({
         audio.current?.play("land", (launch + LAND_MS - 70) / 1000)
       }
       const timer = window.setTimeout(() => {
-        if (sealRef.current) play("pack", sealRef.current, PACK_REVEAL_PROFILE)
+        if (!winter && sealRef.current) play("pack", sealRef.current, PACK_REVEAL_PROFILE)
       }, TEAR_MS)
       return () => window.clearTimeout(timer)
     }
@@ -159,7 +173,7 @@ export default function PackReveal({
       effects.current?.clear()
       audio.current?.play("return")
     }
-  }, [isOpen, reduced, stage, flight?.id, flight?.phase])
+  }, [isOpen, reduced, stage, flight?.id, flight?.phase, winter])
 
   useEffect(() => {
     if (!flight || flight.phase === "returning") return
@@ -218,6 +232,7 @@ export default function PackReveal({
   }
 
   const open = () => {
+    if (winter && !reduced) void loadWinterGift().catch(() => {})
     if (dialogRef.current?.open) return
     stopSession()
     setRevealed([])
@@ -365,14 +380,18 @@ export default function PackReveal({
 
   return (
     <>
-      <button ref={triggerRef} className="archive-primary" onClick={open}>
-        {completed
+      <button ref={triggerRef} type="button" className="archive-primary" onClick={open}>
+        {preview
           ? ru
-            ? "Повторить открытие"
-            : "Replay reveal"
-          : ru
-            ? "Раскрыть карточки"
-            : "Reveal cards"}
+            ? "Просмотреть анимацию"
+            : "Preview animation"
+          : completed
+            ? ru
+              ? "Повторить открытие"
+              : "Replay reveal"
+            : ru
+              ? "Раскрыть карточки"
+              : "Reveal cards"}
       </button>
       {showInlineResults && (
         <div
@@ -407,7 +426,9 @@ export default function PackReveal({
         onPointerDownCapture={(event) => {
           pointerStart.current = {
             object: Boolean(
-              (event.target as Element).closest(".pack-opening-scene, .pack-card-seat"),
+              (event.target as Element).closest(
+                ".pack-opening-scene, .pack-card-seat, .winter-reveal-actions",
+              ),
             ),
             x: event.clientX,
             y: event.clientY,
@@ -422,7 +443,11 @@ export default function PackReveal({
             (origin.object || Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 12)
           )
             return
-          if (!(event.target as Element).closest(".pack-opening-scene, .pack-card-seat"))
+          if (
+            !(event.target as Element).closest(
+              ".pack-opening-scene, .pack-card-seat, .winter-reveal-actions",
+            )
+          )
             backdropAction()
         }}
         onClose={() => {
@@ -439,6 +464,7 @@ export default function PackReveal({
           <div
             className="pack-reveal-shell"
             data-stage={stage}
+            data-winter={winter || undefined}
             data-reduced={reduced}
             data-quality={quality}
             style={{ "--tear-at": `${TEAR_MS}ms`, "--deal-at": `${DEAL_MS}ms` } as CSSProperties}
@@ -455,6 +481,17 @@ export default function PackReveal({
                     : undefined
               }
             />
+            {winter && !results && (
+              <div className="winter-reveal-actions">
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => dialogRef.current?.close()}
+                >
+                  {ru ? "Пропустить анимацию" : "Skip animation"}
+                </button>
+              </div>
+            )}
             <span className="sr-only" role="status">
               {flight?.phase === "inspect" && activeItem
                 ? `${activeItem.card.title} · ${activeItem.card.rank}`
@@ -465,7 +502,15 @@ export default function PackReveal({
                 ref={sealRef}
                 type="button"
                 className="pack-opening-scene"
-                aria-label={ru ? "Вскрыть конверт" : "Break the seal"}
+                aria-label={
+                  winter
+                    ? ru
+                      ? "Развязать подарок"
+                      : "Unwrap gift"
+                    : ru
+                      ? "Вскрыть конверт"
+                      : "Break the seal"
+                }
                 aria-disabled={stage === "opening"}
                 onPointerMove={tiltSeal}
                 onPointerLeave={(event) => {
@@ -490,17 +535,25 @@ export default function PackReveal({
                 <span className="pack-arrival" aria-hidden="true">
                   <span className="pack-wrapper">
                     <span className="pack-wrapper-pose">
-                      <span className="pack-envelope-body">
-                        <Icon name="layers" size={70} />
-                        <span>{receipt.pack?.title || "THE ARCHIVE"}</span>
-                      </span>
-                      <span className="pack-tear-light" />
-                      <span className="pack-tear-strip">
-                        <b>DEAD</b>
-                        <b>LOCK</b>
-                        <b>CON</b>
-                        <b>TRACTS</b>
-                      </span>
+                      {winter ? (
+                        <Suspense fallback={null}>
+                          <WinterGift />
+                        </Suspense>
+                      ) : (
+                        <>
+                          <span className="pack-envelope-body">
+                            <Icon name="layers" size={70} />
+                            <span>{receipt.pack?.title || "THE ARCHIVE"}</span>
+                          </span>
+                          <span className="pack-tear-light" />
+                          <span className="pack-tear-strip">
+                            <b>DEAD</b>
+                            <b>LOCK</b>
+                            <b>CON</b>
+                            <b>TRACTS</b>
+                          </span>
+                        </>
+                      )}
                     </span>
                   </span>
                 </span>

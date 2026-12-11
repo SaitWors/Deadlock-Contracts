@@ -59,6 +59,7 @@ export type Card = {
   source_url: string
   image_url: string | null
   release_poster?: boolean
+  season?: "winter-2026" | null
   crop_x: number
   crop_y: number
   zoom: number
@@ -75,6 +76,7 @@ export type Meta = {
   ranks: Rank[]
   can_publish: boolean
   can_manage_packs: boolean
+  can_manage_winter?: boolean
   account_key: string
   direct_costs: Record<Rank, number>
   default_weights: Record<Rank, number>
@@ -112,7 +114,7 @@ export type Pack = {
   card_count: number
   cover: Card | null
   odds: Odds[]
-  kind?: "LEGACY" | "NIGHT_ENVELOPE" | "SPECIAL_FOLDER"
+  kind?: "LEGACY" | "NIGHT_ENVELOPE" | "SPECIAL_FOLDER" | "WINTER_RITUAL"
   rule_version?: string
   slots?: PackSlot[]
   guarantees?: PackGuarantees
@@ -136,6 +138,7 @@ export type Receipt = {
     revision: number
     draws: number
     odds: Odds[]
+    kind?: Pack["kind"]
     rule_version?: string
     slots?: PackSlot[]
     guarantee_before?: PackGuarantees
