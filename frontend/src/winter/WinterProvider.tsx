@@ -120,7 +120,9 @@ export function WinterProvider({ children }: { children: ReactNode }) {
   const end = Date.parse(payload?.ends_at ?? "")
   const eventStart = Date.parse(payload?.event?.starts_at ?? "")
   const claimEnd = Date.parse(payload?.event?.claims_end_at ?? "")
-  const theme = Boolean(appearance.winterEffects && payload?.theme_enabled && now >= start && now < end)
+  const theme = Boolean(
+    appearance.winterEffects && payload?.theme_enabled && now >= start && now < end,
+  )
   const event = payload?.event && now < claimEnd ? payload.event : null
   const eventState = event && now >= Date.parse(event.ends_at) ? "claims" : event?.state
 
@@ -152,7 +154,12 @@ export function WinterProvider({ children }: { children: ReactNode }) {
 
   return (
     <Context.Provider
-      value={{ theme, event: event && eventState ? { ...event, state: eventState } : null, clockOffset, refresh }}
+      value={{
+        theme,
+        event: event && eventState ? { ...event, state: eventState } : null,
+        clockOffset,
+        refresh,
+      }}
     >
       {children}
       {theme && <Snow />}
@@ -181,7 +188,7 @@ function Snow() {
               "--snow-size": `${1 + (index % 7) * 0.35}px`,
               "--snow-time": `${15 + (index % 9) * 1.8}s`,
               "--snow-delay": `${-index * 3.9}s`,
-              "--snow-drift": `${(index % 5 - 2) * 13 + 19}px`,
+              "--snow-drift": `${((index % 5) - 2) * 13 + 19}px`,
               "--snow-opacity": 0.23 + (index % 7) * 0.075,
             } as CSSProperties
           }

@@ -1,11 +1,11 @@
 """Seasonal cards, packs and community event."""
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 
-revision = "0040_winter_ritual"
-down_revision = "0039_soul_archive"
+revision = "0040"
+down_revision = "0039"
 branch_labels = None
 depends_on = None
 
@@ -39,6 +39,14 @@ def upgrade():
 
 
 def downgrade():
+    if not context.is_offline_mode():
+        data_exists = op.get_bind().scalar(sa.text(
+            "SELECT EXISTS (SELECT 1 FROM winter_events) OR "
+            "EXISTS (SELECT 1 FROM archive_cards WHERE season IS NOT NULL) OR "
+            "EXISTS (SELECT 1 FROM archive_packs WHERE season IS NOT NULL)"
+        ))
+        if data_exists:
+            raise RuntimeError("Preserve Winter Ritual data when rolling back application code")
     op.drop_index("ix_winter_contributions_user_id", table_name="winter_contributions")
     op.drop_table("winter_contributions")
     op.drop_table("winter_events")

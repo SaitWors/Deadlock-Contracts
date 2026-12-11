@@ -148,39 +148,41 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
                 {ru ? "Создать пак" : "Create pack"}
               </button>
               <div className="archive-owner-packs">
-                {packs.data?.items.filter((pack) => pack.kind !== "WINTER_RITUAL" || meta.data?.can_manage_winter).map((pack) => (
-                  <article key={pack.id}>
-                    <h3>{pack.title}</h3>
-                    {pack.kind === "WINTER_RITUAL" && <p>Winter 2026</p>}
-                    <p>
-                      {pack.draws} {ru ? "карточек" : "cards"} ·{" "}
-                      {pack.active
-                        ? ru
-                          ? "Опубликован"
-                          : "Published"
-                        : ru
-                          ? "Приостановлен / черновик"
-                          : "Paused / draft"}
-                    </p>
-                    {!pack.ready && (
+                {packs.data?.items
+                  .filter((pack) => pack.kind !== "WINTER_RITUAL" || meta.data?.can_manage_winter)
+                  .map((pack) => (
+                    <article key={pack.id}>
+                      <h3>{pack.title}</h3>
+                      {pack.kind === "WINTER_RITUAL" && <p>Winter 2026</p>}
                       <p>
-                        {ru
-                          ? "Состав недоступен. Удали снятую карточку или замени её перед публикацией."
-                          : "Contents unavailable. Remove or replace unpublished cards before publishing."}
+                        {pack.draws} {ru ? "карточек" : "cards"} ·{" "}
+                        {pack.active
+                          ? ru
+                            ? "Опубликован"
+                            : "Published"
+                          : ru
+                            ? "Приостановлен / черновик"
+                            : "Paused / draft"}
                       </p>
-                    )}
-                    <div className="archive-actions">
-                      <button onClick={() => setEditing(pack.id)}>
-                        {ru ? "Редактировать состав" : "Edit contents"}
-                      </button>
-                      {pack.active && (
-                        <button disabled={busy} onClick={() => void pause(pack)}>
-                          {ru ? "Приостановить" : "Pause"}
-                        </button>
+                      {!pack.ready && (
+                        <p>
+                          {ru
+                            ? "Состав недоступен. Удали снятую карточку или замени её перед публикацией."
+                            : "Contents unavailable. Remove or replace unpublished cards before publishing."}
+                        </p>
                       )}
-                    </div>
-                  </article>
-                ))}
+                      <div className="archive-actions">
+                        <button onClick={() => setEditing(pack.id)}>
+                          {ru ? "Редактировать состав" : "Edit contents"}
+                        </button>
+                        {pack.active && (
+                          <button disabled={busy} onClick={() => void pause(pack)}>
+                            {ru ? "Приостановить" : "Pause"}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  ))}
               </div>
               {packs.data && !packs.data.items.length && (
                 <p className="dc-admin-empty">

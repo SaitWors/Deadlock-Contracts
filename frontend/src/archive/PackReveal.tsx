@@ -375,12 +375,12 @@ export default function PackReveal({
             ? "Просмотреть анимацию"
             : "Preview animation"
           : completed
-          ? ru
-            ? "Повторить открытие"
-            : "Replay reveal"
-          : ru
-            ? "Раскрыть карточки"
-            : "Reveal cards"}
+            ? ru
+              ? "Повторить открытие"
+              : "Replay reveal"
+            : ru
+              ? "Раскрыть карточки"
+              : "Reveal cards"}
       </button>
       {showInlineResults && (
         <div
@@ -415,7 +415,9 @@ export default function PackReveal({
         onPointerDownCapture={(event) => {
           pointerStart.current = {
             object: Boolean(
-              (event.target as Element).closest(".pack-opening-scene, .pack-card-seat, .winter-reveal-actions"),
+              (event.target as Element).closest(
+                ".pack-opening-scene, .pack-card-seat, .winter-reveal-actions",
+              ),
             ),
             x: event.clientX,
             y: event.clientY,
@@ -430,7 +432,11 @@ export default function PackReveal({
             (origin.object || Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 12)
           )
             return
-          if (!(event.target as Element).closest(".pack-opening-scene, .pack-card-seat, .winter-reveal-actions"))
+          if (
+            !(event.target as Element).closest(
+              ".pack-opening-scene, .pack-card-seat, .winter-reveal-actions",
+            )
+          )
             backdropAction()
         }}
         onClose={() => {
@@ -466,7 +472,11 @@ export default function PackReveal({
             />
             {winter && !results && (
               <div className="winter-reveal-actions">
-                <button type="button" className="btn-ghost" onClick={() => dialogRef.current?.close()}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => dialogRef.current?.close()}
+                >
                   {ru ? "Пропустить анимацию" : "Skip animation"}
                 </button>
               </div>
@@ -481,7 +491,15 @@ export default function PackReveal({
                 ref={sealRef}
                 type="button"
                 className="pack-opening-scene"
-                aria-label={winter ? (ru ? "Развязать подарок" : "Unwrap gift") : (ru ? "Вскрыть конверт" : "Break the seal")}
+                aria-label={
+                  winter
+                    ? ru
+                      ? "Развязать подарок"
+                      : "Unwrap gift"
+                    : ru
+                      ? "Вскрыть конверт"
+                      : "Break the seal"
+                }
                 aria-disabled={stage === "opening"}
                 onPointerMove={tiltSeal}
                 onPointerLeave={(event) => {

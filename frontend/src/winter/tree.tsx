@@ -2,8 +2,22 @@ import { useEffect, useState } from "react"
 import { useAppearance, useReducedMotion } from "../Appearance"
 
 const ornaments = [
-  [[135, 125], [177, 154], [117, 200], [192, 230], [145, 280]],
-  [[155, 102], [116, 165], [148, 181], [169, 214], [99, 254], [191, 274], [129, 239]],
+  [
+    [135, 125],
+    [177, 154],
+    [117, 200],
+    [192, 230],
+    [145, 280],
+  ],
+  [
+    [155, 102],
+    [116, 165],
+    [148, 181],
+    [169, 214],
+    [99, 254],
+    [191, 274],
+    [129, 239],
+  ],
 ]
 const branches = [
   "M160 65Q143 93 118 114l22-2-26 20 25-2-39 18q24 2 44-7l-6 18 23-11 24 11-7-18q22 9 44 7l-40-18 25 2-26-20 22 2Q177 93 160 65Z",
@@ -36,14 +50,34 @@ export default function Tree({ stage }: { stage: number }) {
         <path d="M34 245h41m-36 12h25m-29 13h38m153-10h59m-51 12h41m-26 12h34" />
       </g>
       <path d="M26 327q63-27 134-13 72-13 135 11l-20 22H47Z" fill="#a2bcc3" opacity=".48" />
-      <path d="M36 329q61-17 124-8 65-10 124 7M57 340q67-9 111-2l56-3" fill="none" stroke="#c3d7da" opacity=".6" />
+      <path
+        d="M36 329q61-17 124-8 65-10 124 7M57 340q67-9 111-2l56-3"
+        fill="none"
+        stroke="#c3d7da"
+        opacity=".6"
+      />
       <path d="M150 274h19v50h-19z" fill="#745740" />
       {[...branches].reverse().map((branch, index) => (
-        <path key={branch} d={branch} fill={["#29443d", "#34564b", "#436457"][index]} stroke="#142b2b" strokeWidth="1.5" />
+        <path
+          key={branch}
+          d={branch}
+          fill={["#29443d", "#34564b", "#436457"][index]}
+          stroke="#142b2b"
+          strokeWidth="1.5"
+        />
       ))}
       <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M160 71q-15 22-34 34m38-28q8 17 25 29m-65 41-17 3m71-9 28 8M118 165l-18 10m91-10 22 13M104 234l-21 7m109-19 26 15m-111 34-26 12m75 7 12-6m57-15 18 10" stroke="#c8dce2" strokeWidth="4" opacity=".85" />
-        <path d="M144 152l15-9 18 9m-29 47 13-9 12 9m-39 54 21-10 22 10m-43 21 24-9 25 10" stroke="#638579" opacity=".7" />
+        <path
+          d="M160 71q-15 22-34 34m38-28q8 17 25 29m-65 41-17 3m71-9 28 8M118 165l-18 10m91-10 22 13M104 234l-21 7m109-19 26 15m-111 34-26 12m75 7 12-6m57-15 18 10"
+          stroke="#c8dce2"
+          strokeWidth="4"
+          opacity=".85"
+        />
+        <path
+          d="M144 152l15-9 18 9m-29 47 13-9 12 9m-39 54 21-10 22 10m-43 21 24-9 25 10"
+          stroke="#638579"
+          opacity=".7"
+        />
       </g>
       {ornaments.map(
         (row, index) =>
@@ -52,7 +86,14 @@ export default function Tree({ stage }: { stage: number }) {
               {row.map(([x, y], i) => (
                 <g key={x}>
                   <path d={`M${x} ${y - 7}v4`} stroke="#e0b577" />
-                  <circle cx={x} cy={y} r={i % 3 === 0 ? 5 : 4} fill={i % 2 === 0 ? "#a4544a" : "#c5a06b"} stroke="#e1c48f" strokeWidth=".6" />
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r={i % 3 === 0 ? 5 : 4}
+                    fill={i % 2 === 0 ? "#a4544a" : "#c5a06b"}
+                    stroke="#e1c48f"
+                    strokeWidth=".6"
+                  />
                   <circle cx={x - 1} cy={y - 1} r="1.2" fill="#f1dbaf" />
                 </g>
               ))}
@@ -61,8 +102,25 @@ export default function Tree({ stage }: { stage: number }) {
       )}
       {stage >= 3 && (
         <g {...layer(3)} fill="#f9deaa" stroke="#b18654">
-          <path d="M127 141q27 23 65 16m-88 30q53 30 112 19M78 247q72 34 166 24" fill="none" strokeWidth="1.4" />
-          {[[137, 148], [152, 155], [173, 159], [111, 191], [134, 200], [161, 206], [190, 208], [88, 252], [112, 260], [151, 270], [186, 273], [226, 273]].map(([x, y]) => (
+          <path
+            d="M127 141q27 23 65 16m-88 30q53 30 112 19M78 247q72 34 166 24"
+            fill="none"
+            strokeWidth="1.4"
+          />
+          {[
+            [137, 148],
+            [152, 155],
+            [173, 159],
+            [111, 191],
+            [134, 200],
+            [161, 206],
+            [190, 208],
+            [88, 252],
+            [112, 260],
+            [151, 270],
+            [186, 273],
+            [226, 273],
+          ].map(([x, y]) => (
             <circle key={x} cx={x} cy={y} r="2.7" />
           ))}
         </g>
@@ -92,7 +150,12 @@ export default function Tree({ stage }: { stage: number }) {
       {stage >= 7 && (
         <g {...layer(7)}>
           <circle cx="160" cy="65" r="26" fill="#c6a16a" opacity=".17" />
-          <path d="m160 42 5 15 15 1-12 10 4 15-12-9-13 9 4-15-12-10 16-1Z" fill="#f4d395" stroke="#e7b670" strokeWidth="1.5" />
+          <path
+            d="m160 42 5 15 15 1-12 10 4 15-12-9-13 9 4-15-12-10 16-1Z"
+            fill="#f4d395"
+            stroke="#e7b670"
+            strokeWidth="1.5"
+          />
         </g>
       )}
       <path d="M31 346h258m-207 9h156" stroke="#7b9196" strokeWidth="1" />

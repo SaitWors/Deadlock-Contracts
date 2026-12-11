@@ -186,14 +186,14 @@ export default function WinterEvent({
         </div>
         {next && !claimPeriod && (
           <p className="winter-next">
-            {ru ? "Следующий этап" : "Next milestone"}{" "}
-            <b>{stages[next.stage - 1][ru ? 0 : 1]}</b> · {number.format(next.target)}
+            {ru ? "Следующий этап" : "Next milestone"} <b>{stages[next.stage - 1][ru ? 0 : 1]}</b> ·{" "}
+            {number.format(next.target)}
           </p>
         )}
         {event.pack_title && (
           <p className="winter-next">
-            <HugeiconsIcon icon={GiftIcon} size={18} aria-hidden="true" />{" "}
-            {event.pack_title} · {ru ? "Личный вклад от" : "Minimum contribution"}{" "}
+            <HugeiconsIcon icon={GiftIcon} size={18} aria-hidden="true" /> {event.pack_title} ·{" "}
+            {ru ? "Личный вклад от" : "Minimum contribution"}{" "}
             {number.format(event.minimum_contribution)}
           </p>
         )}

@@ -110,7 +110,9 @@ export default function CardStudio({
               <input
                 type="checkbox"
                 checked={Boolean(form.season)}
-                onChange={(event) => change({ season: event.target.checked ? "winter-2026" : null })}
+                onChange={(event) =>
+                  change({ season: event.target.checked ? "winter-2026" : null })
+                }
               />
               {ru ? "Карточка коллекции Winter 2026" : "Winter 2026 collection card"}
             </label>

@@ -135,40 +135,41 @@ export default function CardReviewDesk({
                     </a>
                   )}
                   {card.review_note && <p>{card.review_note}</p>}
-                  {(!card.season || canManageWinter) && ["PENDING", "PUBLISHED"].includes(card.status) && (
-                    <>
-                      <label>
-                        {ru ? "Пояснение автору" : "Note to author"}
-                        <textarea
-                          maxLength={600}
-                          value={notes[card.id] || ""}
-                          onChange={(e) =>
-                            setNotes((old) => ({ ...old, [card.id]: e.target.value }))
-                          }
-                        />
-                      </label>
-                      <div className="archive-actions">
-                        {card.status === "PENDING" ? (
-                          <>
-                            <button
-                              className="archive-primary"
-                              disabled={busy}
-                              onClick={() => void decide(card, "PUBLISH")}
-                            >
-                              {ru ? "Опубликовать" : "Publish"}
+                  {(!card.season || canManageWinter) &&
+                    ["PENDING", "PUBLISHED"].includes(card.status) && (
+                      <>
+                        <label>
+                          {ru ? "Пояснение автору" : "Note to author"}
+                          <textarea
+                            maxLength={600}
+                            value={notes[card.id] || ""}
+                            onChange={(e) =>
+                              setNotes((old) => ({ ...old, [card.id]: e.target.value }))
+                            }
+                          />
+                        </label>
+                        <div className="archive-actions">
+                          {card.status === "PENDING" ? (
+                            <>
+                              <button
+                                className="archive-primary"
+                                disabled={busy}
+                                onClick={() => void decide(card, "PUBLISH")}
+                              >
+                                {ru ? "Опубликовать" : "Publish"}
+                              </button>
+                              <button disabled={busy} onClick={() => void decide(card, "REJECT")}>
+                                {ru ? "Вернуть на доработку" : "Request changes"}
+                              </button>
+                            </>
+                          ) : (
+                            <button disabled={busy} onClick={() => void decide(card, "ARCHIVE")}>
+                              {ru ? "Снять с публикации" : "Unpublish"}
                             </button>
-                            <button disabled={busy} onClick={() => void decide(card, "REJECT")}>
-                              {ru ? "Вернуть на доработку" : "Request changes"}
-                            </button>
-                          </>
-                        ) : (
-                          <button disabled={busy} onClick={() => void decide(card, "ARCHIVE")}>
-                            {ru ? "Снять с публикации" : "Unpublish"}
-                          </button>
-                        )}
-                      </div>
-                    </>
-                  )}
+                          )}
+                        </div>
+                      </>
+                    )}
                 </div>
               </article>
             ))}

@@ -34,7 +34,10 @@ export default function WinterAdmin({ csrf }: { csrf: string }) {
   const ru = language === "ru"
   const [expanded, setExpanded] = useState(false)
   return (
-    <details className="archive-owner-tools" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details
+      className="archive-owner-tools"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
       <summary>Winter Ritual 2026</summary>
       {expanded && <WinterSettings csrf={csrf} ru={ru} />}
     </details>
@@ -55,7 +58,9 @@ function WinterSettings({ csrf, ru }: { csrf: string; ru: boolean }) {
       </p>
     )
   }
-  return <SettingsForm key={state.data.revision} data={state.data} csrf={csrf} reload={state.reload} />
+  return (
+    <SettingsForm key={state.data.revision} data={state.data} csrf={csrf} reload={state.reload} />
+  )
 }
 
 function SettingsForm({
@@ -112,9 +117,15 @@ function SettingsForm({
   return (
     <form className="archive-form winter-admin-form" onSubmit={(event) => void save(event)}>
       <div className="winter-admin-stats">
-        <span>{ru ? "Контракты" : "Contracts"} <b>{saved.total}</b></span>
-        <span>{ru ? "Участники" : "Participants"} <b>{saved.participants}</b></span>
-        <span>{ru ? "Выдано паков" : "Packs issued"} <b>{saved.issued}</b></span>
+        <span>
+          {ru ? "Контракты" : "Contracts"} <b>{saved.total}</b>
+        </span>
+        <span>
+          {ru ? "Участники" : "Participants"} <b>{saved.participants}</b>
+        </span>
+        <span>
+          {ru ? "Выдано паков" : "Packs issued"} <b>{saved.issued}</b>
+        </span>
       </div>
       {saved.checked_at && (
         <p>
@@ -156,11 +167,13 @@ function SettingsForm({
       </fieldset>
       <fieldset disabled={busy || locked}>
         <legend>{ru ? "Сроки по местному времени" : "Schedule in local time"}</legend>
-        {([
-          ["starts_at", ru ? "Начало" : "Start"],
-          ["ends_at", ru ? "Конец события" : "End of event"],
-          ["claims_end_at", ru ? "Конец выдачи наград" : "Claim deadline"],
-        ] as const).map(([field, label]) => (
+        {(
+          [
+            ["starts_at", ru ? "Начало" : "Start"],
+            ["ends_at", ru ? "Конец события" : "End of event"],
+            ["claims_end_at", ru ? "Конец выдачи наград" : "Claim deadline"],
+          ] as const
+        ).map(([field, label]) => (
           <label key={field}>
             {label}
             <input
@@ -185,7 +198,9 @@ function SettingsForm({
             ))}
           </select>
           {saved.pack_revision && (
-            <small>{ru ? "Версия" : "Revision"} {saved.pack_revision}</small>
+            <small>
+              {ru ? "Версия" : "Revision"} {saved.pack_revision}
+            </small>
           )}
         </label>
         <label>
@@ -223,7 +238,9 @@ function SettingsForm({
                         ...saved,
                         rules: {
                           ...saved.rules,
-                          thresholds: saved.rules.thresholds.map((n, i) => (i === index ? value : n)),
+                          thresholds: saved.rules.thresholds.map((n, i) =>
+                            i === index ? value : n,
+                          ),
                         },
                       })
                     }}
