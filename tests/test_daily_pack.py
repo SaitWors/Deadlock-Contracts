@@ -4,12 +4,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from app.main import app
 from app.models import ArchiveCard, ArchiveItem, ArchiveLedger, ArchiveOperation, User
 from app.services import archive_packs as service, coin_rewards, extra_coin_rewards
-from test_archive_packs import owner, pack, published
+from test_archive_packs import definition, owner, pack, published
 from test_player_community import community
 
 
@@ -42,6 +42,45 @@ def test_daily_free_replays_receipt_and_keeps_wallet_unchanged(community, owner)
         assert db.scalar(select(func.count()).select_from(ArchiveItem).where(ArchiveItem.user_id == uid)) == 2
         assert db.scalar(select(func.count()).select_from(ArchiveOperation).where(ArchiveOperation.user_id == uid, ArchiveOperation.kind == "DAILY_PACK")) == 1
         assert db.scalar(select(func.count()).select_from(ArchiveLedger).where(ArchiveLedger.user_id == uid)) == 0
+
+
+def test_daily_status_follows_the_claimed_release_across_owner_edits(community, owner):
+    factory, player = community
+    _, client = player()
+    _, other = player()
+    release = pack(owner[1], published(factory), title="First edition")
+    receipt = claim(client).json()
+    edit = definition(published(factory, "A"), revision=1, title="New edition", draws=4)
+    assert owner[1].put(f"/api/owner/archive/packs/{release['id']}", json=edit).status_code == 200
+    current = other.get("/api/archive/daily-pack").json()
+    assert current["available"] and current["pack"]["title"] == "New edition"
+    status = client.get("/api/archive/daily-pack").json()
+    assert not status["available"] and status["operation_id"] == receipt["id"]
+    for field in ("id", "revision", "title", "draws"):
+        assert status["pack"][field] == receipt["pack"][field]
+    assert client.get("/api/archive/daily-pack?compact=true").json()["pack"] == {"title": "First edition"}
+
+
+def test_pack_views_and_daily_claim_do_not_load_every_card_image(community, owner):
+    factory, player = community
+    _, client = player()
+    ids = [published(factory, hero=hero) for hero in ("abrams", "bebop", "ivy")]
+    release = pack(owner[1], ids[0], entries=[{"card_id": cid, "weight": 1} for cid in ids])
+    engine = factory.kw["bind"]
+    statements = []
+
+    def record(_connection, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        assert client.get("/api/archive/daily-pack").json()["available"]
+        assert client.get(f"/api/archive/packs/{release['id']}").json()["pack"]["ready"]
+        assert claim(client).status_code == 200
+        assert not any("archive_cards.image_data" in sql.replace("length(archive_cards.image_data)", "")
+                       for sql in statements)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 def test_daily_utc_midnight_and_response_loss_replay(community, owner, monkeypatch):
@@ -189,6 +228,10 @@ def test_daily_v2_reuses_slots_without_changing_paid_guarantees(community, monke
     with factory() as db:
         db.add(PackGuaranteeState(user_id=uid, scope='REAL', without_a=29, without_s=119, without_sss=359, revision=7))
         db.commit()
+    daily = client.get('/api/archive/daily-pack').json()['pack']
+    assert daily["slots"][-1]["kind"] == "B_PLUS" and "guarantees" not in daily
+    paid = client.get(f"/api/archive/packs/{daily['id']}").json()["pack"]
+    assert paid["guarantees"]["next_minimum_rank"] == "SSS"
     monkeypatch.setattr(service.secrets, 'randbelow', lambda total: 0)
     result = claim(client)
     assert result.status_code == 200, result.text

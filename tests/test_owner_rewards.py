@@ -127,10 +127,12 @@ def test_gifts_are_recipient_only_pin_version_and_leave_daily_benefit_available(
         db.get(ArchiveCard, original_card).status = "ARCHIVED"
         db.commit()
     assert receiver.post(open_url, json=redeem).status_code == 409
-    assert receiver.get("/api/archive/gift-packs").json()["items"][0]["remaining"] == 2
+    held = receiver.get("/api/archive/gift-packs").json()["items"][0]
+    assert held["remaining"] == 2 and not held["active"]
     with factory() as db:
         db.get(ArchiveCard, original_card).status = "PUBLISHED"
         db.commit()
+    assert receiver.get("/api/archive/gift-packs").json()["items"][0]["active"]
     opened = receiver.post(open_url, json=redeem)
     assert opened.status_code == 200, opened.text
     receipt = opened.json()

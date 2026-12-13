@@ -168,16 +168,21 @@ def pack_version(db, pack):
                                                     ArchivePackVersion.revision == pack.revision))
 
 
-def pack_payload(db, pack, *, detailed=False, version=None, user_id=None, scope="REAL"):
+def pack_payload(db, pack, *, detailed=False, version=None, user_id=None, scope="REAL", daily_cards=None):
     version = version or pack_version(db, pack)
     config = version.config
-    cards = cards_for_pool(db, config["entries"])
+    if daily_cards is None:
+        rows = pool_metadata(db, {entry["card_id"] for entry in config["entries"]})
+        cards = {key: card for key, (card, _) in rows.items()}
+        ready = bool(free_pool_cards(db, config, metadata=rows))
+    else:
+        # _daily_pool already validated this exact version and its artwork.
+        cards, ready = daily_cards, True
     metadata = battle_metadata(db, cards.values())
     is_v2 = config.get("rule_version") == pack_rules.RULE_VERSION
-    ready = bool(ready_v2_pool(db, config["entries"], cards) if is_v2 else free_pool_cards(db, config, cards))
     cover = next((card for card in cards.values() if card.status == "PUBLISHED"), None)
-    result = {"id": pack.id, "revision": pack.revision, "active": pack.active, "starter": pack.starter,
-              "title": config["title"], "description": config["description"], "price": config["price"],
+    result = {"id": pack.id, "revision": version.revision, "active": pack.active, "starter": pack.starter,
+              "title": config["title"], "description": config["description"], "price": config["price"] if daily_cards is None else 0,
               "draws": config["draws"], "card_count": len(config["entries"]), "ready": ready,
               "odds": pack_rules.slot_odds("ORDINARY") if is_v2 else rank_odds(config["entries"]),
               "recommendation": v2_recommendation(config) if is_v2 else recommendation(config["entries"], config["draws"]),
@@ -185,8 +190,9 @@ def pack_payload(db, pack, *, detailed=False, version=None, user_id=None, scope=
               "cover": card_payload(cover, battle=metadata.get(cover.id)) if cover else None}
     if is_v2:
         result.update(rule_version=pack_rules.RULE_VERSION,
-                      slots=[{"kind": slot, "odds": pack_rules.slot_odds(slot)} for slot in config["slots"]],
-                      guarantees=guarantee_payload(guarantee_state(db, user_id, scope), scope, config["slots"][0]))
+                      slots=[{"kind": slot, "odds": pack_rules.slot_odds(slot)} for slot in config["slots"]])
+        if daily_cards is None:
+            result["guarantees"] = guarantee_payload(guarantee_state(db, user_id, scope), scope, config["slots"][0])
     if detailed:
         total = sum(entry["weight"] for entry in config["entries"])
         variants = {(entry["rank"], entry.get("hero")): entry["weight"] for entry in config["entries"]}
@@ -494,10 +500,22 @@ def set_favorite(db, user_id, card_id, favorite, scope="REAL"):
     return {"card_id": card_id, "favorite": favorite}
 
 
-def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="REAL", duplicates_only=False, *, winter=False):
+def _recyclable_copies(db, user_id, scope, card_ids):
+    if not card_ids:
+        return {}
     from ..battle_models import BattleItemReservation, BattleMatch
     reserved = select(BattleItemReservation.item_id).join(BattleMatch, BattleMatch.id == BattleItemReservation.match_id).where(
         BattleItemReservation.item_id == ArchiveItem.id, BattleMatch.status == "ACTIVE").exists()
+    position = func.row_number().over(
+        partition_by=ArchiveItem.card_id, order_by=(ArchiveItem.cost_basis.desc(), ArchiveItem.id))
+    copies = select(ArchiveItem.id, ArchiveItem.card_id, ArchiveItem.cost_basis, position.label("position")).where(
+        ArchiveItem.user_id == user_id, ArchiveItem.scope == scope, ArchiveItem.card_id.in_(card_ids),
+        ArchiveItem.state == "OWNED", ArchiveItem.cost_basis >= 5, ~reserved).subquery()
+    return {row.card_id: {"id": row.id, "value": row.cost_basis // 5}
+            for row in db.execute(select(copies).where(copies.c.position == 1))}
+
+
+def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="REAL", duplicates_only=False, *, winter=False):
     count = func.count(ArchiveItem.id).label("quantity")
     favorite = select(ArchiveFavorite.card_id).where(ArchiveFavorite.user_id == user_id,
                                                       ArchiveFavorite.card_id == ArchiveCard.id).exists()
@@ -521,14 +539,11 @@ def inventory(db, user_id, hero, rank, q, offset, favorites_only=False, scope="R
     total = db.scalar(select(func.count()).select_from(statement.subquery()))
     rows = db.execute(statement.order_by(ArchiveCard.hero, ArchiveCard.rank, ArchiveCard.title, ArchiveCard.id).offset(offset).limit(18)).all()
     metadata = battle_metadata(db, [row[0] for row in rows])
+    recyclable = _recyclable_copies(db, user_id, scope, [card.id for card, quantity, _, _ in rows if quantity > 1])
     result = []
     for card, quantity, test_count, is_favorite in rows:
-        duplicate = db.scalar(select(ArchiveItem).where(ArchiveItem.user_id == user_id, ArchiveItem.card_id == card.id,
-                          ArchiveItem.state == "OWNED", ArchiveItem.cost_basis >= 5, ArchiveItem.scope == scope, ~reserved)
-                          .order_by(ArchiveItem.cost_basis.desc(), ArchiveItem.id).limit(1)) if quantity > 1 else None
         result.append({"card": card_payload(card, battle=metadata.get(card.id)), "quantity": quantity, "test_count": test_count, "scope": scope,
-                       "favorite": bool(is_favorite),
-                       "recycle": {"id": duplicate.id, "value": duplicate.cost_basis // 5} if duplicate else None})
+                       "favorite": bool(is_favorite), "recycle": recyclable.get(card.id)})
     return {"items": result, "total": total, "scope": scope}
 
 
@@ -570,21 +585,31 @@ def _daily_operation(db, user_id, key):
                                                    ArchiveOperation.benefit_key == key))
 
 
-def free_pool_cards(db, config, cards=None):
+def pool_metadata(db, card_ids, *, lock=False):
+    """Check artwork in SQL, keeping image bytes deferred even for large releases."""
+    ids = sorted(card_ids)
+    rows = {}
+    for offset in range(0, len(ids), 500):
+        statement = select(ArchiveCard, func.length(ArchiveCard.image_data)).where(
+            ArchiveCard.id.in_(ids[offset:offset + 500])).order_by(ArchiveCard.id)
+        if lock:
+            statement = statement.with_for_update(read=True).execution_options(populate_existing=True)
+        for card, size in db.execute(statement):
+            rows[card.id] = (card, bool(size))
+    return rows
+
+
+def free_pool_cards(db, config, *, lock=False, metadata=None):
     entries = config["entries"]
     season = WINTER_SEASON if config.get("kind") == WINTER_PACK_KIND else None
-    def collectible(card):
-        return collectible_pack_card(card, season=season, has_artwork=sizes[card.id] > 0 if sizes is not None else None)
+    ids = {entry["card_id"] for entry in entries}
+    if metadata is None:
+        metadata = pool_metadata(db, ids, lock=lock)
+    cards = {key: metadata[key][0] for key in sorted(ids) if key in metadata}
 
-    sizes = None
-    if cards is None:
-        # Check publication and artwork without transferring each image BLOB.
-        rows = db.execute(select(ArchiveCard, func.length(ArchiveCard.image_data)).where(
-            ArchiveCard.id.in_([entry["card_id"] for entry in entries])))
-        cards, sizes = {}, {}
-        for card, size in rows:
-            cards[card.id] = card
-            sizes[card.id] = size or 0
+    def collectible(card):
+        return collectible_pack_card(card, season=season, has_artwork=metadata[card.id][1])
+
     if config.get("rule_version") == pack_rules.RULE_VERSION:
         return cards if ready_v2_pool(db, entries, cards, collectible=collectible) else None
     if ready_pool(entries, cards, collectible=collectible) and all(
@@ -594,20 +619,26 @@ def free_pool_cards(db, config, cards=None):
     return None
 
 
-def _daily_pool(db, *, lock=False, metadata_only=False):
+def _daily_pool(db, *, lock=False, claimed=None):
     # Prefer the existing introductory release; otherwise use the oldest active
     # release. Skip unavailable releases rather than consuming the entitlement.
     statement = select(ArchivePack).where(ArchivePack.active.is_(True), ArchivePack.season.is_(None)).order_by(
         ArchivePack.starter.desc(), ArchivePack.created_at, ArchivePack.id)
+    # A replay returns the original receipt, including after a catalogue edit.
+    # Never label today's claimed pack with a replacement release.
+    pinned = None
+    if claimed:
+        pinned = db.get(ArchivePackVersion, claimed.pack_version_id) if claimed.pack_version_id else None
+        if pinned is None:
+            return None
+        statement = statement.where(ArchivePack.id == pinned.pack_id)
     if lock:
         statement = statement.with_for_update().execution_options(populate_existing=True)
     for pack in db.scalars(statement):
-        version = pack_version(db, pack)
+        version = pinned or pack_version(db, pack)
         if version is None:
             continue
-        config = version.config
-        cards = None if metadata_only else cards_for_pool(db, config["entries"], lock=lock)
-        cards = free_pool_cards(db, config, cards)
+        cards = free_pool_cards(db, version.config, lock=lock)
         if cards:
             return pack, version, cards
     return None
@@ -616,12 +647,11 @@ def _daily_pool(db, *, lock=False, metadata_only=False):
 def daily_status(db, user_id, scope="REAL", *, compact=False):
     _, key, reset = _daily_window(scope)
     claimed = _daily_operation(db, user_id, key)
-    pool = _daily_pool(db, metadata_only=compact)
+    pool = _daily_pool(db, claimed=claimed)
     pack = None
     if pool:
-        pack = {"title": pool[1].config["title"]} if compact else {
-            **pack_payload(db, pool[0], version=pool[1], user_id=user_id, scope=scope), "price": 0,
-        }
+        pack = {"title": pool[1].config["title"]} if compact else pack_payload(
+            db, pool[0], version=pool[1], daily_cards=pool[2])
     return {"available": claimed is None and pool is not None, "next_reset_at": reset,
             "claimed_at": aware(claimed.created_at).isoformat() if claimed else None,
             "pack": pack, "operation_id": claimed.id if claimed else None}
@@ -652,7 +682,7 @@ def daily_preview_cards(pool):
 
 
 def public_daily_preview(db):
-    pool = _daily_pool(db, metadata_only=True)
+    pool = _daily_pool(db)
     _, _, reset = _daily_window("REAL")
     fields = ("id", "rank", "title", "crop_x", "crop_y", "zoom", "source_url")
     cards = []
@@ -666,7 +696,7 @@ def public_daily_preview(db):
 
 
 def public_daily_preview_image(db, card_id):
-    return next((card for card in daily_preview_cards(_daily_pool(db, metadata_only=True)) if str(card.id) == str(card_id)), None)
+    return next((card for card in daily_preview_cards(_daily_pool(db)) if str(card.id) == str(card_id)), None)
 
 
 def free_pack_items(db, operation, version, cards, *, protect):

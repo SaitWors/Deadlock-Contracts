@@ -377,6 +377,27 @@ def test_repeated_finalization_after_late_heartbeat_is_valid_and_unchanged(case)
     assert case.db.scalar(select(func.count()).select_from(Job).where(Job.type == "settle_gep_match")) == 1
 
 
+def test_repeated_finalization_repairs_missing_job_but_preserves_exhausted_retries(case):
+    _finalize(case)
+    settlement = select(Job).where(Job.type == "settle_gep_match")
+    case.db.delete(case.db.scalars(settlement).one())
+    case.db.commit()
+
+    assert _finalize(case)["idempotent"] is True
+    repaired = case.db.scalars(settlement).one()
+    assert repaired.status == "PENDING"
+    repaired.status = "FAILED"
+    repaired.attempts = repaired.max_attempts
+    repaired.last_error = "Settlement exhausted"
+    case.db.commit()
+
+    assert _finalize(case)["idempotent"] is True
+    failed = case.db.scalars(settlement).one()
+    assert failed.status == "FAILED"
+    assert failed.attempts == failed.max_attempts
+    assert failed.last_error == "Settlement exhausted"
+
+
 def test_repeated_finalization_rejects_corrupted_persisted_final(case):
     _finalize(case)
     evidence = _evidence(case)
@@ -386,6 +407,37 @@ def test_repeated_finalization_rejects_corrupted_persisted_final(case):
     with pytest.raises(HTTPException) as exc:
         _finalize(case)
     assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("operation", ["heartbeat", "start", "finalize"])
+@pytest.mark.parametrize("change", ["revoked", "token_rotated", "inactive"])
+def test_locked_companion_context_rechecks_account_and_device(case, operation, change):
+    with Session(case.db.get_bind(), expire_on_commit=False) as stale_db:
+        cached = SimpleNamespace(
+            db=stale_db, started=case.started,
+            device=stale_db.get(CompanionDevice, case.device.id),
+            user=stale_db.get(User, case.user.id),
+        )
+        stale_db.commit()
+        if change == "revoked":
+            case.device.revoked_at = datetime.now(timezone.utc)
+        elif change == "token_rotated":
+            case.device.token_hash = "e" * 64
+        else:
+            case.user.status = "BANNED"
+        case.db.commit()
+        with pytest.raises(HTTPException) as exc:
+            if operation == "heartbeat":
+                _heartbeat(cached)
+            elif operation == "start":
+                start_gep_attempt_lease(
+                    stale_db, device=cached.device, user=cached.user, session_id=SESSION_ID,
+                    steam_id64=STEAM_ID, game_match_mode="STANDARD", companion_version=VERSION,
+                )
+            else:
+                _finalize(cached)
+        assert exc.value.status_code == (403 if change == "inactive" else 401)
+    assert _evidence(case) is None
 
 
 def test_cached_live_evidence_is_refreshed_before_late_heartbeat_write(case):

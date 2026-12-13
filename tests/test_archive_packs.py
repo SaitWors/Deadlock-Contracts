@@ -2,7 +2,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from app import main as main_module
 from app.archive_packs import RequestKey
@@ -234,6 +234,40 @@ def test_legacy_service_direct_acquisition_quote_and_duplicate_refund_cannot_rem
         last = db.scalar(select(ArchiveItem).where(ArchiveItem.user_id == user_id, ArchiveItem.state == "OWNED"))
         last_id = last.id
     assert legacy_service_response(factory, lambda db: service.recycle(db, user_id, last_id, RequestKey(request_key=uuid4()))).status_code == 409
+
+
+def test_inventory_fetches_the_best_eligible_duplicate_per_design_in_one_query(community):
+    factory, player = community
+    user_id, client = player()
+    ids = [published(factory, hero=hero) for hero in ("abrams", "ivy", "haze")]
+    expected = {}
+    with factory() as db:
+        operation = ArchiveOperation(user_id=user_id, request_key=str(uuid4()), signature="fixture", kind="PACK_OPEN")
+        db.add(operation)
+        db.flush()
+        for card_id in ids:
+            for cost, scope in [(5, "REAL"), (25, "REAL"), (50, "SANDBOX")]:
+                item = ArchiveItem(user_id=user_id, card_id=card_id, operation_id=operation.id,
+                                   cost_basis=cost, scope=scope)
+                db.add(item)
+                db.flush()
+                if cost == 25:
+                    expected[card_id] = {"id": item.id, "value": 5}
+        db.commit()
+    statements = []
+    engine = factory.kw["bind"]
+
+    def record(_connection, _cursor, statement, _parameters, _context, _many):
+        if "archive_items.cost_basis" in statement:
+            statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        result = client.get("/api/archive/inventory?duplicates_only=true").json()
+        assert {row["card"]["id"]: row["recycle"] for row in result["items"]} == expected
+        assert len(statements) == 1
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 def test_owner_grants_are_self_only_audited_bounded_and_not_recyclable(community, owner):

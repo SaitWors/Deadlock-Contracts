@@ -18,13 +18,13 @@ export async function request<T>(url: string, csrf = "", init: RequestInit = {})
   if (init.method && !["GET", "HEAD"].includes(init.method.toUpperCase()))
     headers.set("X-CSRF-Token", csrf)
   const response = await fetch(url, { ...init, headers, credentials: "same-origin" })
+  // A truncated 2xx response must never be treated as a successful write or
+  // replace a previously loaded resource with a fabricated empty payload.
+  if (response.ok) return response.json()
   const data = await response.json().catch(() => null)
-  if (!response.ok)
-    throw new ApiError(
-      typeof data?.detail === "string" ? data.detail : `HTTP ${response.status}`,
-      response.status,
-    )
-  return data as T
+  const detail = data?.detail
+  const message = [detail, detail?.message, data?.message].find((item) => typeof item === "string")
+  throw new ApiError(message ?? `HTTP ${response.status}`, response.status)
 }
 
 export function useResource<T>(url: string, { reloadOnLanguageChange = true } = {}) {

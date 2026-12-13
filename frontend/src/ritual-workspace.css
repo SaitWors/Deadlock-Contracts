@@ -69,13 +69,13 @@ html[data-theme] .bureau-app.ritual-workspace :is(.archive-filters input,.archiv
 html[data-theme] .bureau-app.ritual-workspace .archive-opening-history { border-top:1px solid var(--ns-line); padding-top:22px; margin-top:32px; }
 html[data-theme] .bureau-app.ritual-workspace .archive-opening-history>button { display:block; padding:12px 0; color:var(--ns-accent); background:none; font-size:14px; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-daily-pack { display:grid; grid-template-columns:minmax(240px,.8fr) minmax(0,1.2fr); gap:clamp(24px,5vw,76px); padding:clamp(24px,4vw,50px); background:var(--ns-surface); border:1px solid var(--ns-line); border-radius:var(--ns-radius); align-items:center; }
-html[data-theme] .bureau-app.ritual-workspace .ritual-pack-art { width:100%; max-width:22.5rem; aspect-ratio:1.2; margin:auto; position:relative; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:.875rem; color:var(--ns-accent); background:var(--ns-deep); border:.0625rem solid var(--ns-line); border-radius:min(.1875rem,var(--ns-radius)); box-shadow:none; }
+html[data-theme] .bureau-app.ritual-workspace .ritual-pack-art { width:100%; max-width:22.5rem; aspect-ratio:1.2; min-height:14rem; padding-block:1.5rem 4rem; margin:auto; position:relative; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:.875rem; color:var(--ns-accent); background:var(--ns-deep); border:.0625rem solid var(--ns-line); border-radius:min(.1875rem,var(--ns-radius)); box-shadow:none; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-art::before { content:""; position:absolute; inset:0 0 auto; height:.1875rem; background:var(--ns-accent); pointer-events:none; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-art::after { content:""; position:absolute; left:1.5rem; bottom:1.5rem; width:3.5rem; height:.75rem; background:repeating-linear-gradient(90deg,var(--ns-line) 0 .0625rem,transparent .0625rem .25rem); pointer-events:none; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-art span { text-align:center; font-weight:650; font-size:23px; line-height:1.1; letter-spacing:.08em; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-art i { position:absolute; right:1.5rem; bottom:1.5rem; display:grid; place-items:center; width:2.875rem; height:2rem; border-radius:var(--ns-small); background:var(--ns-elevated); border:.0625rem solid var(--ns-line); color:var(--ns-accent); font-size:.75rem; font-style:normal; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-copy>small { color:var(--ns-accent); font-size:10px; letter-spacing:.13em; }
-html[data-theme] .bureau-app.ritual-workspace .ritual-pack-copy h2 { font-size:clamp(28px,3vw,40px); color:var(--ns-text); margin:12px 0 16px; }
+html[data-theme] .bureau-app.ritual-workspace .ritual-pack-copy h2 { font-size:clamp(28px,3vw,40px); color:var(--ns-text); margin:12px 0 16px; overflow-wrap:anywhere; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-copy>p { color:var(--ns-muted); font-size:16px; line-height:1.6; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-reset { display:grid; gap:6px; border-block:1px solid var(--ns-line); padding:20px 0; margin:24px 0; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-reset span { color:var(--ns-muted); font-size:12px; }
@@ -84,30 +84,29 @@ html[data-theme] .bureau-app.ritual-workspace .ritual-pack-reset time { color:va
 html[data-theme] .bureau-app.ritual-workspace .ritual-pack-copy .archive-actions button { font-size:14px; }
 html[data-theme] .bureau-app.ritual-workspace .ritual-daily-receipt { padding-top:24px; color:var(--ns-accent); }
 html[data-theme] .bureau-app.ritual-workspace .ritual-daily-receipt p { margin-bottom:14px; }
+/* The sidebar disappears at the same breakpoint in nightshift-layout.css. */
 @media(max-width:1199px) {
-  html[data-theme] .bureau-app.ritual-workspace .ns-sidebar { width:200px; padding-inline:10px; }
-  html[data-theme] .bureau-app.ritual-workspace .bureau-header { left:200px; width:calc(100% - 200px); }
-  html[data-theme] .bureau-app.ritual-workspace .dc-app-shell-topnav { width:calc(100% - 200px); margin-left:200px!important; padding-inline:24px!important; }
+  html[data-theme] .bureau-app.ritual-workspace .bureau-header { left:0; width:100%; }
+  html[data-theme] .bureau-app.ritual-workspace .dc-app-shell-topnav { width:100%; margin:0!important; padding:106px 24px 96px!important; }
   html[data-theme] .bureau-app.ritual-workspace .bureau-header-inner { padding-inline:24px; }
-  html[data-theme] .bureau-app.ritual-workspace .ns-header-help { display:none; }
+  html[data-theme] .bureau-app.ritual-workspace :is(.ns-header-help,.ns-header-breadcrumb) { display:none; }
+  html[data-theme] .bureau-app.ritual-workspace .bureau-header .bureau-brand { display:flex; min-width:0; flex-shrink:1; }
+  .ritual-workspace .bureau-account { flex-shrink:0; }
+}
+@media(max-width:900px) {
+  html[data-theme] .bureau-app.ritual-workspace .bureau-header-inner { min-height:68px; padding-inline:16px; }
+  html[data-theme] .bureau-app.ritual-workspace .dc-app-shell-topnav { padding:94px 16px calc(110px + env(safe-area-inset-bottom))!important; }
+  html[data-theme] .bureau-app.ritual-workspace .dc-mobile-bottom-nav { padding-inline:4px; gap:0; }
+  html[data-theme] .bureau-app.ritual-workspace .dc-mobile-bottom-nav>button { padding-inline:0; }
+  html[data-theme] .bureau-app.ritual-workspace .dc-mobile-bottom-nav>button.active { background:var(--ns-soft); color:var(--ns-accent); border-radius:min(3px,var(--ns-radius)); box-shadow:none; }
 }
 @media(max-width:767px) {
-  html[data-theme] .bureau-app.ritual-workspace .ns-sidebar { display:none; }
-  html[data-theme] .bureau-app.ritual-workspace .bureau-header { left:0; width:100%; }
-  html[data-theme] .bureau-app.ritual-workspace .bureau-header-inner { min-height:68px; padding-inline:16px; }
-  html[data-theme] .bureau-app.ritual-workspace .bureau-header .bureau-brand { display:flex; min-width:0; }
-  html[data-theme] .bureau-app.ritual-workspace .ns-header-breadcrumb { display:none; }
-  html[data-theme] .bureau-app.ritual-workspace .bureau-menu-toggle { display:block; border-radius:min(3px,var(--ns-radius)); }
-  html[data-theme] .bureau-app.ritual-workspace .dc-app-shell-topnav { width:100%; margin:0!important; padding:94px 16px 110px!important; }
-  html[data-theme] .bureau-app.ritual-workspace .dc-mobile-bottom-nav { background:var(--ns-deep); border-top:1px solid var(--ns-line); padding-bottom:env(safe-area-inset-bottom); }
-  html[data-theme] .bureau-app.ritual-workspace .dc-mobile-bottom-nav>button { color:var(--ns-muted); }
-  html[data-theme] .bureau-app.ritual-workspace .dc-mobile-bottom-nav>button.active { background:var(--ns-soft); color:var(--ns-accent); border-radius:min(3px,var(--ns-radius)); box-shadow:none; }
   html[data-theme] .bureau-app.ritual-workspace .personal-progress { padding:20px 16px; }
   html[data-theme] .bureau-app.ritual-workspace .archive-heading h1 { font-size:32px; }
   html[data-theme] .bureau-app.ritual-workspace .archive-tabs button { padding-inline:12px; }
   html[data-theme] .bureau-app.ritual-workspace .archive-grid { gap:14px; }
   html[data-theme] .bureau-app.ritual-workspace .archive-grid>article { padding:10px; }
-  html[data-theme] .bureau-app.ritual-workspace .ritual-daily-pack { grid-template-columns:1fr; padding:24px 20px; gap:32px; }
+  html[data-theme] .bureau-app.ritual-workspace .ritual-daily-pack { grid-template-columns:minmax(0,1fr); padding:24px 20px; gap:32px; }
   html[data-theme] .bureau-app.ritual-workspace .ritual-pack-art { max-width:260px; }
 }
 html[data-motion="reduced"] .bureau-app.ritual-workspace progress::-webkit-progress-value { transition:none; }

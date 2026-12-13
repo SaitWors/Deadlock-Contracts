@@ -272,6 +272,7 @@ def test_client_timestamps_are_diagnostic_and_server_bounded() -> None:
     assert _validated_client_timestamp((now - timedelta(days=90)).isoformat(), now=now) is None
     assert _validated_client_timestamp("2026-08-24T12:00:00", now=now) is None
     assert _validated_client_timestamp("not-a-date", now=now) is None
+    assert _validated_client_timestamp("0001-01-01T00:00:00+02:00", now=now) is None
 
 
 def test_minimum_companion_version_orders_prereleases_safely() -> None:
@@ -357,22 +358,13 @@ def test_unrelated_outbox_integrity_error_is_retried_not_published() -> None:
         db.commit()
         event_id = event.id
 
-        real_commit = db.commit
-        commit_count = 0
-
-        def fail_first_commit() -> None:
-            nonlocal commit_count
-            commit_count += 1
-            if commit_count == 1:
-                raise IntegrityError(
-                    "insert reward",
-                    {},
-                    _ConstraintFailure("fk_reward_user"),
-                )
-            real_commit()
-
-        with patch.object(db, "commit", side_effect=fail_first_commit):
-            assert dispatch_outbox(db) is True
+        # A real failed flush expires the ORM event until rollback. Raising a
+        # synthetic error from a mocked commit would leave it readable.
+        db.connection().exec_driver_sql(
+            "CREATE TRIGGER reject_reward BEFORE INSERT ON reward_ledger "
+            "BEGIN SELECT RAISE(ABORT, 'fk_reward_user'); END"
+        )
+        assert dispatch_outbox(db) is True
 
         db.expire_all()
         persisted = db.get(OutboxEvent, event_id)
@@ -380,7 +372,8 @@ def test_unrelated_outbox_integrity_error_is_retried_not_published() -> None:
         assert persisted.published_at is None
         assert persisted.attempts == 1
         assert persisted.dead_lettered_at is None
-        assert persisted.last_error
+        assert "fk_reward_user" in persisted.last_error
+        assert user.xp == 0
         assert db.scalar(
             select(RewardLedgerEntry).where(
                 RewardLedgerEntry.source_id == "assignment-integrity"

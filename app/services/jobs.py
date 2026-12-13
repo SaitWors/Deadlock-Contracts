@@ -42,6 +42,7 @@ def enqueue_job(
     run_after: datetime | None = None,
     max_attempts: int = 20,
     commit: bool = True,
+    restart_failed: bool = True,
 ) -> Job:
     # evaluate_match has several legitimate producers (normal bind, startup
     # repair, finality repair). Their historical idempotency keys differ, but
@@ -131,18 +132,14 @@ def enqueue_job(
         existing.game_match_mode = existing.game_match_mode or (
             str(payload.get("mode_hint") or payload.get("mode") or "").upper() or None
         )
-        if existing.status == "FAILED":
+        if restart_failed and existing.status == "FAILED":
             existing.status = "PENDING"
             existing.attempts = 0
             existing.run_after = run_after or utcnow()
             existing.locked_at = None
             existing.locked_by = None
             existing.last_error = None
-            if commit:
-                db.commit()
-            else:
-                db.flush()
-        elif commit:
+        if commit:
             db.commit()
         else:
             db.flush()

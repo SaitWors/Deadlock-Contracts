@@ -33,7 +33,13 @@ const response = (data, ok = true) => ({ ok, status: ok ? 200 : 503, json: async
 const button = (element, text) =>
   [...element.querySelectorAll("button")].find((item) => item.textContent.includes(text))
 
-async function mount({ language = "ru", boardRequest, historyRequest, hash = "quests" } = {}) {
+async function mount({
+  language = "ru",
+  boardRequest,
+  historyRequest,
+  hash = "quests",
+  routes = {},
+} = {}) {
   const dom = new JSDOM('<div id="mount"></div>', {
     url: `https://qa.invalid/#${hash}`,
     runScripts: "outside-only",
@@ -60,6 +66,7 @@ async function mount({ language = "ru", boardRequest, historyRequest, hash = "qu
   const calls = []
   w.fetch = async (url, init = {}) => {
     calls.push({ url, init })
+    if (routes[url]) return routes[url](init)
     if (url === "/api/boards/today")
       return boardRequest ? boardRequest() : response(boardsPayload())
     if (url.startsWith("/api/history") && historyRequest) return historyRequest()
@@ -436,6 +443,236 @@ test("switching modes resets the category but retains separate selections", asyn
     button(doc.querySelector(".bureau-mode-desktop"), "Standard").click()
   })
   assert.equal(doc.querySelectorAll('.dc-motion-contract-card[aria-pressed="true"]').length, 1)
+})
+
+test("a successful reroll replaces stale contracts even when the next GET fails", async () => {
+  const updated = boardsPayload()
+  const board = updated.boards[0]
+  board.generation++
+  board.options[0].id = "replacement"
+  board.options[0].title_i18n.ru = "Новый контракт"
+  let refreshed = false
+  const { w, doc, api } = await mount({
+    boardRequest: () => (refreshed ? response({}, false) : response(boardsPayload())),
+    routes: {
+      "/api/boards/STANDARD/reroll": () => {
+        refreshed = true
+        return response({ board, refresh: { ...updated.refresh, used: 1, remaining: 0 } })
+      },
+    },
+  })
+  w.confirm = () => true
+  await api.act(async () => doc.querySelector(".dc-motion-contract-card").click())
+  await api.act(async () => button(doc, "Обновить 6 контрактов").click())
+  assert.ok(doc.querySelector(".dc-board-feedback-error"))
+  assert.equal(doc.querySelector(".dc-contract-name").textContent, "Новый контракт")
+  assert.equal(button(doc, "Обновить 6 контрактов").disabled, true)
+  assert.equal(button(doc, "Подписать дело").disabled, true)
+})
+
+test("a truncated board response preserves the last usable board", async () => {
+  let failed = false
+  const { w, doc, api } = await mount({
+    boardRequest: () => (failed ? new Response("{") : response(boardsPayload())),
+  })
+  failed = true
+  await api.act(async () => w.dispatchEvent(new w.Event("online")))
+  assert.ok(doc.querySelector(".dc-board-feedback-error"))
+  assert.equal(doc.querySelectorAll(".dc-motion-contract-card").length, 6)
+})
+
+test("a missing reroll receipt reconciles through a read without clearing the selection", async () => {
+  const endpoint = "/api/boards/STANDARD/reroll"
+  const { w, doc, api, calls } = await mount({ routes: { [endpoint]: () => response({}) } })
+  w.confirm = () => true
+  await api.act(async () => doc.querySelector(".dc-motion-contract-card").click())
+  await api.act(async () => button(doc, "Обновить 6 контрактов").click())
+  assert.equal(calls.filter(({ url }) => url === endpoint).length, 1)
+  assert.equal(calls.filter(({ url }) => url === "/api/boards/today").length, 2)
+  assert.ok(doc.querySelector(".dc-error"))
+  assert.ok(!doc.querySelector(".dc-toast"))
+  assert.ok(doc.querySelector(".dc-motion-contract-card.selected"))
+})
+
+test("opening a locked case resets a category that hides the signed contract", async () => {
+  const payload = boardsPayload()
+  payload.boards[1].status = "LOCKED"
+  payload.boards[1].options[0].selected = true
+  const { doc, api } = await mount({ boardRequest: () => response(payload) })
+  await api.act(async () => button(doc.querySelector(".dc-filter-row"), "Поддержка").click())
+  await api.act(async () => doc.querySelector('.ns-sidebar [data-nav="active"]').click())
+  await api.act(async () => button(doc, "ОТКРЫТЬ ДОСКУ").click())
+  assert.equal(doc.querySelectorAll(".dc-motion-contract-card").length, 6)
+  assert.ok(doc.querySelector(".dc-motion-contract-card.selected"))
+})
+
+test("an unconfirmed active case list never invites the player to lock another case", async () => {
+  let resolveBoard
+  const { doc, api } = await mount({
+    hash: "active",
+    boardRequest: () =>
+      new Promise((resolve) => {
+        resolveBoard = resolve
+      }),
+  })
+  assert.ok(!doc.querySelector(".dc-active-empty"))
+  await api.act(async () => resolveBoard(response({}, false)))
+  assert.ok(!doc.querySelector(".dc-active-empty"))
+  assert.ok(button(doc, "Повторить загрузку"))
+})
+
+test("history loading and errors never masquerade as zero XP or an empty archive", async () => {
+  let resolveHistory
+  const { doc, api } = await mount({
+    hash: "history",
+    historyRequest: () =>
+      new Promise((resolve) => {
+        resolveHistory = resolve
+      }),
+  })
+  assert.ok(!doc.querySelector(".dc-case-file.empty, .dc-history-summary"))
+  await api.act(async () => resolveHistory(response({}, false)))
+  assert.ok(!doc.querySelector(".dc-case-file.empty, .dc-history-summary"))
+  await api.act(async () => button(doc, "Повторить").click())
+  await api.act(async () => resolveHistory(response({ cases: [], total: 0 })))
+  assert.ok(doc.querySelector(".dc-case-file.empty"))
+  assert.ok(doc.querySelector(".dc-history-summary"))
+})
+
+test("history totals follow the selected game mode", async () => {
+  const cases = boardsPayload()
+    .boards.slice(0, 2)
+    .map((board, index) => ({
+      board_id: board.id,
+      game_match_mode: board.game_match_mode,
+      status: "SETTLED",
+      locked_at: board.expires_at,
+      settled_at: board.expires_at,
+      attempts_used: 1,
+      max_attempts: 3,
+      items: [
+        {
+          ...board.options[0],
+          assignment_id: board.id,
+          status: "COMPLETED",
+          reward_granted_xp: index ? 100 : 40,
+          evaluations: [],
+        },
+      ],
+    }))
+  const { doc, api } = await mount({
+    hash: "history",
+    historyRequest: () => response({ cases, total: cases.length }),
+  })
+  const totals = () =>
+    [...doc.querySelectorAll(".dc-history-summary b")].map((item) => item.textContent)
+  assert.deepEqual(totals(), ["2", "0", "140"])
+  await api.act(async () => button(doc.querySelector(".dc-v3-history-filter"), "RANKED").click())
+  assert.deepEqual(totals(), ["1", "0", "100"])
+  await api.act(async () =>
+    button(doc.querySelector(".dc-v3-history-filter"), "STREET BRAWL").click(),
+  )
+  assert.doesNotMatch(doc.querySelector(".dc-case-file.empty").textContent, /Архив пока пуст/)
+})
+
+test("a failed Companion refresh stays retryable without an unhandled rejection", async () => {
+  let failed = false
+  const { doc, api } = await mount({
+    hash: "profile/companion",
+    routes: {
+      "/api/companion/status": () =>
+        response({ device: { paired: true, online: true }, devices: [] }, !failed),
+    },
+  })
+  const refresh = button(doc, "Обновить статус")
+  failed = true
+  await api.act(async () => refresh.click())
+  assert.match(doc.querySelector(".dc-companion-state").textContent, /Статус недоступен/)
+  assert.ok(!doc.querySelector(".dc-companion-chip.online"))
+  failed = false
+  await api.act(async () => refresh.click())
+  assert.ok(doc.querySelector(".dc-companion-chip.online"))
+})
+
+test("a non-staff admin deep link falls back to a visible player workspace", async () => {
+  const { doc, calls } = await mount({ hash: "admin" })
+  assert.ok(doc.querySelector('.ns-sidebar [data-nav="home"][aria-current="page"]'))
+  assert.ok(!calls.some(({ url }) => url.startsWith("/api/admin/")))
+})
+
+test("a delayed Companion status cannot overwrite a more recent connection", async () => {
+  let resolveStatus
+  const { w, doc, api } = await mount({
+    routes: {
+      "/api/companion/status": () =>
+        resolveStatus
+          ? response({ device: { paired: true, online: true }, devices: [] })
+          : new Promise((resolve) => {
+              resolveStatus = resolve
+            }),
+    },
+  })
+  await api.act(async () => w.dispatchEvent(new w.Event("online")))
+  assert.ok(doc.querySelector(".dc-companion-chip.online"))
+  await api.act(async () => resolveStatus(response({ device: null, devices: [] })))
+  assert.ok(doc.querySelector(".dc-companion-chip.online"))
+})
+
+test("requesting a Companion code twice only creates one live code", async () => {
+  let resolveCode
+  const endpoint = "/api/companion/pairing/start"
+  const { doc, api, calls } = await mount({
+    hash: "profile/companion",
+    routes: {
+      [endpoint]: () =>
+        new Promise((resolve) => {
+          resolveCode = resolve
+        }),
+    },
+  })
+  const start = button(doc, "У меня уже установлен")
+  await api.act(async () => start.click())
+  await api.act(async () => start.click())
+  assert.equal(calls.filter(({ url }) => url === endpoint).length, 1)
+  await api.act(async () =>
+    resolveCode(
+      response({
+        code: "QA-CODE",
+        server_url: "https://qa.invalid",
+        expires_at: new Date(Date.now() + 300000).toISOString(),
+      }),
+    ),
+  )
+  assert.equal(doc.querySelector(".dc-pairing-code strong").textContent, "QA-CODE")
+  assert.equal(start.disabled, false)
+})
+
+test("failed sign-out stays actionable inside the mobile menu", async () => {
+  const { doc, api } = await mount({
+    routes: { "/api/auth/logout": () => response({ detail: "QA unavailable" }, false) },
+  })
+  await api.act(async () => doc.querySelector(".bureau-menu-toggle").click())
+  const nav = doc.querySelector(".bureau-mobile-nav")
+  await api.act(async () => button(nav, "Выйти из аккаунта").click())
+  assert.ok(nav.querySelector('[role="alert"]'))
+  assert.equal(button(nav, "Выйти из аккаунта").disabled, false)
+})
+
+test("deletion requires confirmation and reports an unconfirmed response in place", async () => {
+  const endpoint = "/api/account/delete"
+  const { w, doc, api, calls } = await mount({
+    hash: "profile/companion",
+    routes: { [endpoint]: () => response({ deleted: false }) },
+  })
+  const remove = doc.querySelector(".dc-danger-zone button")
+  w.confirm = () => false
+  await api.act(async () => remove.click())
+  assert.ok(!calls.some(({ url }) => url === endpoint))
+  w.confirm = () => true
+  await api.act(async () => remove.click())
+  assert.equal(calls.filter(({ url }) => url === endpoint).length, 1)
+  assert.ok(doc.querySelector('.dc-danger-zone [role="alert"]'))
+  assert.equal(remove.disabled, false)
 })
 
 for (const route of ["archive", "wallet", "cipher", "catalog", "studio", "arena"])
