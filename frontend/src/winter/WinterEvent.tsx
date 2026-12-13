@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type CSSProperties } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { GiftIcon, SnowflakeIcon } from "@hugeicons/core-free-icons"
 import { request, useResource } from "../community/api"
 import { localizeServerText, useLanguage } from "../i18n"
 import { useWinter, type WinterEvent as EventData } from "./WinterProvider"
+import Icon from "../icons/Icon"
 import Tree from "./tree"
 import "./winter-event.css"
 
@@ -62,7 +63,7 @@ function PackContents({ title }: { title: string }) {
   if (!data) return <p role="status">{ru ? "Загрузка состава…" : "Loading contents…"}</p>
   const format = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 4 })
   return (
-    <div className="winter-pool" aria-label={title}>
+    <div aria-label={title}>
       {data.description && <p>{data.description}</p>}
       <p>
         {ru ? "Карт в подарке" : "Cards per gift"} <strong>{data.draws}</strong>.{" "}
@@ -88,6 +89,119 @@ function PackContents({ title }: { title: string }) {
   )
 }
 
+// Each entry describes one quadratic section of the garland and the space
+// for the beads between two stops. Only the API determines the thresholds.
+const track = [
+  [1, 20, 13, 7, 24, 14, [0.27, 0.58]],
+  [24, 14, 40, 26, 54, 14, [0.3, 0.5, 0.7]],
+  [54, 14, 71, 0, 85, 16, [0.3, 0.5, 0.7]],
+  [85, 16, 111, 50, 66, 51, [0.18, 0.38, 0.61, 0.76, 0.87]],
+  [66, 51, 45, 52, 27, 45, [0.24, 0.41, 0.58, 0.75]],
+  [27, 45, -15, 64, 22, 82, [0.14, 0.28, 0.46, 0.69, 0.84]],
+  [22, 82, 50, 87, 87, 80, [0.17, 0.304, 0.437, 0.57, 0.7, 0.84]],
+] as const
+const colors = ["#bc231e", "#116bb3", "#147962", "#af252d", "#c28321", "#167985", "#df982b"]
+const emblems = [
+  <Icon name="bell" />,
+  <Icon name="gem" />,
+  <Icon name="moon" />,
+  <HugeiconsIcon icon={GiftIcon} aria-hidden="true" />,
+  <Icon name="crown" />,
+  <HugeiconsIcon icon={SnowflakeIcon} aria-hidden="true" />,
+  <Icon name="star" />,
+]
+
+function OrnamentTrail({
+  event,
+  selected,
+  pick,
+}: {
+  event: EventData
+  selected: number
+  pick: (stage: number) => void
+}) {
+  const { language, locale } = useLanguage()
+  const ru = language === "ru"
+  return (
+    <div className="winter-trail">
+      {event.stages.map(({ stage, target, reward, claimed, claimable }, i) => {
+        const [x, y, a, b, u, v, beads] = track[i]
+        const start = event.stages[i - 1]?.target ?? 0
+        const share = Math.min(1, Math.max(0, (event.total - start) / (target - start)))
+        const title = stages[i][ru ? 0 : 1] + " · " + target.toLocaleString(locale)
+        const info = claimed
+          ? ru
+            ? "Получен"
+            : "Claimed"
+          : claimable
+            ? ru
+              ? "Награда доступна"
+              : "Reward available"
+            : reward
+              ? ru
+                ? "Сезонный пак"
+                : "Seasonal pack"
+              : ""
+        function position(t: number) {
+          const k = 1 - t
+          return [k * k * x + 2 * k * t * a + t * t * u, k * k * y + 2 * k * t * b + t * t * v]
+        }
+        const [endX, endY] = position(share)
+        return (
+          <div key={stage}>
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              <path d={`M${x} ${y} Q${a} ${b} ${u} ${v}`} stroke="#8ba6b18c" />
+              <path
+                d={`M${x} ${y} Q${x + (a - x) * share} ${y + (b - y) * share} ${endX} ${endY}`}
+                stroke="#ffda91"
+              />
+            </svg>
+            {beads.map((t, n) => {
+              const [left, top] = position(t)
+              const lit = share >= t
+              return (
+                <i
+                  className="winter-ball"
+                  aria-hidden="true"
+                  key={t}
+                  style={
+                    {
+                      left: left + "%",
+                      top: top + "%",
+                      "--glass": lit ? colors[(i + n) % colors.length] : undefined,
+                    } as CSSProperties
+                  }
+                />
+              )
+            })}
+            <button
+              type="button"
+              className="winter-stop"
+              aria-label={(ru ? "Посмотреть этап " : "View milestone ") + title + " " + info}
+              title={title + " " + info}
+              aria-pressed={selected === stage}
+              data-ready={claimable}
+              data-reached={share === 1}
+              style={
+                {
+                  left: u + "%",
+                  top: v + "%",
+                  "--glass": share === 1 ? colors[i] : undefined,
+                } as CSSProperties
+              }
+              onClick={() => pick(stage)}
+            >
+              <span className="winter-ball">{claimed ? <Icon name="check" /> : emblems[i]}</span>
+              <b>{target.toLocaleString(locale)}</b>
+            </button>
+          </div>
+        )
+      })}
+      <small>{ru ? "Старт" : "Start"}</small>
+    </div>
+  )
+}
+
 export default function WinterEvent({
   csrf,
   onCollection,
@@ -97,6 +211,7 @@ export default function WinterEvent({
 }) {
   const { event, clockOffset, refresh } = useWinter()
   const { language, locale } = useLanguage()
+  const [selected, setSelected] = useState<number | null>(null)
   const [viewPack, setViewPack] = useState(false)
   const [pending, setPending] = useState<number | null>(null)
   const [received, setReceived] = useState<number[]>([])
@@ -117,6 +232,7 @@ export default function WinterEvent({
     setError("")
     try {
       await request(`/api/winter/rewards/${value}/claim`, csrf, { method: "POST" })
+      setSelected((old) => (old === value ? null : old))
       setReceived((old) => [...old, value])
       refresh()
     } catch (reason) {
@@ -127,37 +243,47 @@ export default function WinterEvent({
     }
   }
 
+  const milestones = event.stages.map((m) =>
+    received.includes(m.stage) ? { ...m, claimed: true, claimable: false } : m,
+  )
+  const ready = milestones.find((m) => m.claimable && csrf)
+  const current =
+    milestones.find((m) => m.stage === selected) ??
+    ready ??
+    next ??
+    milestones[milestones.length - 1]
+  const label = stages[current.stage - 1][ru ? 0 : 1]
   return (
     <section className="winter-event" aria-labelledby="winter-ritual-title">
-      <div className="winter-event-art">
-        <Tree stage={stage} />
-      </div>
-      <div className="winter-event-body">
-        <div className="winter-event-heading">
-          <div>
-            <p className="winter-eyebrow">
-              <HugeiconsIcon icon={SnowflakeIcon} size={16} aria-hidden="true" />
-              {ru ? "Ёлка сообщества" : "Community tree"}
-            </p>
-            <h2 id="winter-ritual-title">Winter Ritual 2026</h2>
-          </div>
-          <div className="winter-event-timer">
-            <span>
-              {upcoming
-                ? ru
-                  ? "До начала"
-                  : "Starts in"
-                : claimPeriod
-                  ? ru
-                    ? "Награды доступны"
-                    : "Claim rewards for"
-                  : ru
-                    ? "До конца события"
-                    : "Event ends in"}
-            </span>
-            <Countdown until={until} offset={clockOffset} />
-          </div>
+      <div className="winter-event-heading">
+        <div>
+          <p className="winter-eyebrow">
+            <HugeiconsIcon icon={SnowflakeIcon} size={16} aria-hidden="true" />
+            {ru ? "Ёлка сообщества" : "Community tree"}
+          </p>
+          <h2 id="winter-ritual-title">
+            Winter Ritual <span>2026</span>
+          </h2>
         </div>
+        <div className="winter-event-timer">
+          <span>
+            {upcoming
+              ? ru
+                ? "До начала"
+                : "Starts in"
+              : claimPeriod
+                ? ru
+                  ? "Награды доступны"
+                  : "Claim rewards for"
+                : ru
+                  ? "До конца события"
+                  : "Event ends in"}
+          </span>
+          <Countdown until={until} offset={clockOffset} />
+        </div>
+      </div>
+      <Tree stage={stage} />
+      <div className="winter-event-body">
         <p>
           {ru
             ? "Каждый подтверждённый контракт добавляет одно очко к общей ёлке."
@@ -166,72 +292,80 @@ export default function WinterEvent({
         {event.state === "paused" && (
           <p role="status">{ru ? "Начисление очков приостановлено." : "Scoring is paused."}</p>
         )}
-        <div className="winter-event-progress">
-          <label htmlFor="winter-progress">
+        <div className="winter-stats">
+          <div
+            role="progressbar"
+            aria-label={ru ? "Общий прогресс" : "Community progress"}
+            aria-valuemin={0}
+            aria-valuemax={goal}
+            aria-valuenow={Math.min(event.total, goal)}
+          >
             {ru ? "Общий прогресс" : "Community progress"}{" "}
-            <strong>
-              {number.format(event.total)} / {number.format(goal)}
-            </strong>
-          </label>
-          <progress id="winter-progress" value={Math.min(event.total, goal)} max={goal} />
-          <div className="winter-event-counts">
-            <span>
-              {ru ? "Участники" : "Participants"} <b>{number.format(event.participants)}</b>
-            </span>
-            {event.personal !== null && (
-              <span>
-                {ru ? "Твой вклад" : "Your contribution"} <b>{number.format(event.personal)}</b>
-              </span>
-            )}
+            <b>
+              {number.format(event.total)} <small>/ {number.format(goal)}</small>
+            </b>
           </div>
+          <div>
+            {ru ? "Участники" : "Participants"} <b>{number.format(event.participants)}</b>
+          </div>
+          {event.personal !== null && (
+            <div>
+              {ru ? "Твой вклад" : "Your contribution"} <b>{number.format(event.personal)}</b>
+            </div>
+          )}
         </div>
-        {next && !claimPeriod && (
-          <p className="winter-next">
-            {ru ? "Следующий этап" : "Next milestone"} <b>{stages[next.stage - 1][ru ? 0 : 1]}</b> ·{" "}
-            {number.format(next.target)}
-          </p>
-        )}
-        {event.pack_title && (
-          <p className="winter-next">
-            <HugeiconsIcon icon={GiftIcon} size={18} aria-hidden="true" /> {event.pack_title} ·{" "}
-            {ru ? "Личный вклад от" : "Minimum contribution"}{" "}
-            {number.format(event.minimum_contribution)}
-          </p>
-        )}
-        <ol className="winter-milestones">
-          {event.stages.map((milestone) => {
-            const earned = milestone.claimed || received.includes(milestone.stage)
-            const reached = event.total >= milestone.target
-            return (
-              <li key={milestone.stage} data-reached={reached}>
-                <span className="winter-target">{number.format(milestone.target)}</span>
-                <span>{stages[milestone.stage - 1][ru ? 0 : 1]}</span>
-                {earned ? (
-                  <span className="winter-reward">{ru ? "Получен" : "Claimed"}</span>
-                ) : milestone.claimable && csrf ? (
-                  <button
-                    className="btn-primary"
-                    type="button"
-                    disabled={pending !== null}
-                    onClick={() => void claim(milestone.stage)}
-                  >
-                    {pending === milestone.stage
-                      ? ru
-                        ? "Получаем…"
-                        : "Claiming…"
-                      : ru
-                        ? "Забрать пак"
-                        : "Claim pack"}
-                  </button>
-                ) : (
-                  milestone.reward && (
-                    <span className="winter-reward">{ru ? "Сезонный пак" : "Seasonal pack"}</span>
-                  )
-                )}
-              </li>
+        <OrnamentTrail
+          event={{ ...event, stages: milestones }}
+          selected={current.stage}
+          pick={setSelected}
+        />
+        <div className="winter-detail" aria-live="polite">
+          <div>
+            <strong>{label}</strong>
+            <span>
+              {current.claimed
+                ? ru
+                  ? "Пак получен"
+                  : "Pack claimed"
+                : current.target > event.total
+                  ? claimPeriod
+                    ? ru
+                      ? "Этап не достигнут"
+                      : "Milestone missed"
+                    : (ru ? "Осталось очков" : "Points left") +
+                      " · " +
+                      number.format(current.target - event.total)
+                  : ru
+                    ? "Этап пройден"
+                    : "Milestone reached"}
+            </span>
+          </div>
+          {current.claimable && csrf ? (
+            <button
+              type="button"
+              className="btn-primary"
+              aria-label={(ru ? "Забрать пак · " : "Claim pack · ") + label}
+              disabled={pending !== null}
+              onClick={() => void claim(current.stage)}
+            >
+              {pending === current.stage
+                ? ru
+                  ? "Получаем…"
+                  : "Claiming…"
+                : ru
+                  ? "Забрать пак"
+                  : "Claim pack"}
+            </button>
+          ) : (
+            current.reward &&
+            !current.claimed && (
+              <span className="winter-eyebrow">
+                <HugeiconsIcon icon={GiftIcon} size={18} aria-hidden="true" />
+                {ru ? "Сезонный пак" : "Seasonal pack"}
+              </span>
             )
-          })}
-        </ol>
+          )}
+        </div>
         {error && <p role="alert">{localizeServerText(error, language)}</p>}
         {received.length > 0 && (
           <p role="status">
@@ -240,23 +374,33 @@ export default function WinterEvent({
         )}
         <div className="winter-event-actions">
           {event.pack_title && (
-            <button
-              className="btn-ghost"
-              type="button"
-              aria-expanded={viewPack}
-              onClick={() => setViewPack((previous) => !previous)}
-            >
-              {ru ? "Состав пака и шансы" : "Pack contents & odds"}
-            </button>
+            <>
+              <span>
+                {event.pack_title} · {ru ? "Личный вклад от" : "Minimum contribution"}{" "}
+                {number.format(event.minimum_contribution)}
+              </span>
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-expanded={viewPack}
+                onClick={() => setViewPack(!viewPack)}
+              >
+                {ru ? "Состав пака и шансы" : "Pack contents & odds"}
+              </button>
+            </>
           )}
-          {onCollection && (received.length > 0 || event.stages.some(({ claimed }) => claimed)) && (
+          {onCollection && milestones.some(({ claimed }) => claimed) && (
             <button className="btn-ghost" type="button" onClick={onCollection}>
               {ru ? "Мои подарки" : "My gifts"}
             </button>
           )}
         </div>
-        {viewPack && event.pack_title && <PackContents title={event.pack_title} />}
       </div>
+      {viewPack && event.pack_title && (
+        <div className="winter-pool">
+          <PackContents title={event.pack_title} />
+        </div>
+      )}
     </section>
   )
 }
