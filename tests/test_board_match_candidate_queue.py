@@ -1,9 +1,14 @@
-from types import SimpleNamespace
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
 from app.models import BoardMatchCandidate, Job
-from app.worker import _capture_or_bind_match, handle_promote_board_match_candidate, store_normalized_match
+from app.worker import (
+    _capture_or_bind_match,
+    handle_promote_board_match_candidate,
+    reconcile_active_contracts,
+    store_normalized_match,
+)
 from tests.test_companion_provisional_binding import (
     _add_board,
     _add_mission,
@@ -59,6 +64,14 @@ def test_second_match_is_captured_then_promoted_once_previous_attempt_releases()
             select(Job).where(Job.type == "promote_board_match_candidate")
         )
         assert promotion is not None
+        # A completed wake-up can leave a captured candidate behind. Repair it
+        # while the board is still active, without spending another attempt.
+        promotion.status = "DONE"
+        board.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+        db.commit()
+        reconcile_active_contracts(db)
+        assert promotion.status == "PENDING"
+        assert board.attempts_used == 1
         handle_promote_board_match_candidate(db, promotion)
 
         db.refresh(board)

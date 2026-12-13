@@ -6,6 +6,7 @@ import os
 import socket
 import time
 import urllib.request
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -13,7 +14,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only, selectinload
 
 from .config import settings
 from .db import Base, SessionLocal, engine
@@ -240,21 +241,43 @@ def reconcile_active_contracts(db: Session) -> dict[str, int]:
     """
     expired = expire_stale_boards(db, commit=False)
     now = utcnow()
-    boards = list(
+    active = ContractBoard.status.in_(("LOCKED", "VERIFYING", "REVIEW_REQUIRED"))
+    boards = db.scalars(
+        select(ContractBoard)
+        .where(active)
+        .options(selectinload(ContractBoard.user).load_only(User.steam_id64, User.account_id))
+    ).all()
+    if not boards:
+        db.commit()
+        return {"expired": expired, "repaired_states": 0, "reopened_jobs": 0, "created_jobs": 0}
+
+    # This sweep runs every minute. Scope reads to active boards and group once,
+    # preserving newest-first order for the job chosen to reopen.
+    jobs_by_board: dict[str, list[Job]] = defaultdict(list)
+    for job in db.scalars(
+        select(Job)
+        .join(ContractBoard)
+        .where(active, Job.type.in_(("discover_match", "evaluate_match")))
+        .order_by(Job.created_at.desc())
+    ):
+        jobs_by_board[job.board_id].append(job)
+
+    selected_by_board: dict[str, list[BoardOption]] = defaultdict(list)
+    for option in db.scalars(
+        select(BoardOption)
+        .join(ContractBoard)
+        .where(active, BoardOption.selected.is_(True))
+        .options(load_only(BoardOption.board_id, BoardOption.status, BoardOption.bound_match_id))
+    ):
+        selected_by_board[option.board_id].append(option)
+
+    captured_boards = set(
         db.scalars(
-            select(ContractBoard).where(
-                ContractBoard.status.in_(("LOCKED", "VERIFYING", "REVIEW_REQUIRED"))
-            )
-        ).all()
-    )
-    jobs = list(
-        db.scalars(
-            select(Job)
-            .where(
-                Job.type.in_(("discover_match", "evaluate_match", "promote_board_match_candidate")),
-            )
-            .order_by(Job.created_at.desc())
-        ).all()
+            select(BoardMatchCandidate.board_id)
+            .join(ContractBoard)
+            .where(active, BoardMatchCandidate.status == "CAPTURED")
+            .distinct()
+        )
     )
 
     repaired_states = 0
@@ -297,16 +320,10 @@ def reconcile_active_contracts(db: Session) -> dict[str, int]:
                     )
                 )
 
-        selected = list(
-            db.scalars(
-                select(BoardOption).where(
-                    BoardOption.board_id == board.id,
-                    BoardOption.selected.is_(True),
-                )
-            ).all()
-        )
+        selected = selected_by_board[board.id]
         if not selected:
             continue
+        jobs = jobs_by_board[board.id]
 
         verifying = [item for item in selected if item.status == "VERIFYING"]
         locked = [item for item in selected if item.status == "LOCKED"]
@@ -327,7 +344,8 @@ def reconcile_active_contracts(db: Session) -> dict[str, int]:
             board.status = desired
             repaired_states += 1
 
-        _wake_board_match_candidate(db, board, commit=False)
+        if board.id in captured_boards:
+            _wake_board_match_candidate(db, board, commit=False)
 
         for match_id in sorted({item.bound_match_id for item in verifying if item.bound_match_id}):
             bound_match = db.get(Match, str(match_id))
@@ -336,7 +354,6 @@ def reconcile_active_contracts(db: Session) -> dict[str, int]:
                 job
                 for job in jobs
                 if job.type == "evaluate_match"
-                and job.board_id == board.id
                 and job.match_id == str(match_id)
             ]
             active_candidates = [
@@ -373,7 +390,6 @@ def reconcile_active_contracts(db: Session) -> dict[str, int]:
                 job
                 for job in jobs
                 if job.type == "discover_match"
-                and job.board_id == board.id
                 and (job.payload or {}).get("attempt_no", attempt) == attempt
             ]
             if not any(job.status in {"PENDING", "RUNNING"} for job in candidates):
@@ -3205,6 +3221,9 @@ def dispatch_outbox(db: Session) -> bool:
 
     if not event:
         return False
+    # A failed flush expires ORM attributes, including the primary key.
+    # Keep the identifier available until rollback restores the session.
+    event_id = event.id
     try:
         if event.event_type == "assignment.settled":
             payload = event.payload
@@ -3297,7 +3316,6 @@ def dispatch_outbox(db: Session) -> bool:
         event.last_error = None
         db.commit()
     except IntegrityError as exc:
-        event_id = event.id
         db.rollback()
         if _is_duplicate_reward_integrity_error(exc):
             event = db.get(OutboxEvent, event_id)
@@ -3310,7 +3328,6 @@ def dispatch_outbox(db: Session) -> bool:
         else:
             _record_outbox_failure(db, event_id, exc)
     except TelegramDeliveryError as exc:
-        event_id = event.id
         db.rollback()
         _record_outbox_failure(
             db,
@@ -3320,7 +3337,6 @@ def dispatch_outbox(db: Session) -> bool:
         )
         log.warning("Telegram outbox delivery failed: %s", exc)
     except Exception as exc:
-        event_id = event.id
         db.rollback()
         _record_outbox_failure(db, event_id, exc)
 
