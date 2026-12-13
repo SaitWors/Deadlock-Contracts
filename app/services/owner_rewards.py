@@ -34,9 +34,8 @@ def _available_pool(db: Session, pack_id: str, *, revision=None, version=None):
     version = version or packs.pack_version(db, pack)
     if not version:
         raise HTTPException(409, "Состав конверта недоступен / Pack content unavailable")
-    entries = version.config["entries"]
-    cards = packs.cards_for_pool(db, entries, lock=True)
-    if not packs.free_pool_cards(db, version.config, cards):
+    cards = packs.free_pool_cards(db, version.config, lock=True)
+    if not cards:
         raise HTTPException(409, "Состав конверта недоступен / Pack content unavailable")
     return version, cards
 
@@ -56,19 +55,25 @@ def grant_pack(db: Session, actor_id: str, recipient_id: str, pack_id: str, payl
 
 def list_gifts(db: Session, recipient_id: str) -> dict:
     rows = db.execute(
-        select(ArchivePackGift, ArchivePackVersion, ArchivePack.active)
+        select(ArchivePackGift, ArchivePackVersion, ArchivePack)
         .join(ArchiveOperation, ArchiveOperation.id == ArchivePackGift.grant_id)
         .join(ArchivePackVersion, ArchivePackVersion.id == ArchiveOperation.pack_version_id)
         .join(ArchivePack, ArchivePack.id == ArchivePackVersion.pack_id)
         .where(ArchiveOperation.user_id == recipient_id, ArchivePackGift.remaining > 0)
         .order_by(ArchiveOperation.created_at, ArchiveOperation.id)
-    )
+    ).all()
+    # Check each held version once. Its cards may have been withdrawn even
+    # when the current release is live and an entirely different pool is ready.
+    versions = {version.id: version.config for _, version, pack in rows
+                if version.config.get("kind") == WINTER_PACK_KIND or (pack.active and not pack.season)}
+    metadata = packs.pool_metadata(db, {entry["card_id"] for config in versions.values() for entry in config["entries"]})
+    ready = {key for key, config in versions.items() if packs.free_pool_cards(db, config, metadata=metadata)}
     return {"items": [
         {"id": gift.grant_id, "remaining": gift.remaining,
-         "active": active or version.config.get("kind") == WINTER_PACK_KIND,
+         "active": version.id in ready,
          "title": version.config["title"], "draws": version.config["draws"],
          **({"kind": WINTER_PACK_KIND} if version.config.get("kind") == WINTER_PACK_KIND else {})}
-        for gift, version, active in rows
+        for gift, version, _ in rows
     ]}
 
 

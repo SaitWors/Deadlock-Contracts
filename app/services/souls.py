@@ -162,9 +162,7 @@ def _envelope_window(db, user_id):
 def _playable(db, version, *, lock=False):
     if not version:
         return None
-    entries = version.config["entries"]
-    cards = packs.cards_for_pool(db, entries, lock=True) if lock else None
-    return packs.free_pool_cards(db, version.config, cards)
+    return packs.free_pool_cards(db, version.config, lock=lock)
 
 
 def envelope_status(db, user_id):
