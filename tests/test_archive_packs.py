@@ -294,6 +294,37 @@ def test_owner_grants_are_self_only_audited_bounded_and_not_recyclable(community
         assert service.balance(db, other_id) == 0
 
 
+def test_profile_and_real_card_showcase_save_atomically_and_hide_art(community):
+    factory, player = community
+    user_id, client = player()
+    card_id = published(factory)
+    fund(factory, user_id)
+    profile = {"slug": "collector", "is_public": True, "appearance": {"cover": "card", "avatar": "card"}}
+    endpoint = "/api/profile/public"
+    image = "/u/collector/card.jpg"
+    cards = {"revision": 0, "is_public": True, "card_ids": [card_id]}
+    payload = {**profile, "card_showcase": cards}
+    assert client.put(endpoint, json=payload).status_code == 422
+    assert client.get(endpoint).json()["profile"] is None
+    assert legacy_buy(factory, user_id, card_id).status_code == 200
+    duplicate = {**cards, "card_ids": [card_id, card_id]}
+    assert client.put(endpoint, json={**profile, "card_showcase": duplicate}).status_code == 422
+    assert client.put(endpoint, json=profile).status_code == 200
+    empty = client.get(image)
+    assert empty.status_code == 200
+    saved = client.put(endpoint, json=payload).json()["profile"]
+    assert saved["cards_revision"] == 1 and saved["cards"][0]["id"] == card_id
+    assert client.get(image).content != empty.content
+    assert client.put("/api/archive/showcase", json={**cards, "revision": 1, "is_public": False}).status_code == 200
+    stale = {**payload, "headline": "Do not publish", "card_showcase": {**cards, "revision": 1}}
+    assert client.put(endpoint, json=stale).status_code == 409
+    current = client.get(endpoint).json()["profile"]
+    assert current["design_revision"] == saved["design_revision"] and not current["headline"]
+    assert not current["show_cards"] and current["cards_revision"] == 2
+    assert client.get(image).content == empty.content
+    assert client.get("/api/public/profiles/collector").json()["profile"]["cards"] == []
+
+
 def test_archived_owned_art_survives_and_showcase_respects_both_privacy_switches(community, owner):
     factory, player = community
     user_id, client = player(public=True); _, other = player()

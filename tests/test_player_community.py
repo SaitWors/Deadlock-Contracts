@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -111,6 +113,95 @@ def test_collection_counts_distinct_modes_categories_and_thresholds(community):
     items = {item["id"]: item for item in client.get("/api/achievements").json()["items"]}
     assert {key for key, item in items.items() if item["earned"]} == {"first_case", "ten_cases", "hard_cases", "extreme_case", "rare_cases", "three_modes", "four_categories"}
     assert items["fifty_cases"]["current"] == 10
+
+
+def test_studio_art_and_share_card_follow_active_public_design(community):
+    from test_archive import design
+    factory, player = community
+    user_id, client = player('Мандарин <script>')
+    _, guest = player()
+    with factory() as db:
+        db.get(User, user_id).avatar_url = "https://example.org/steam.jpg"
+        db.commit()
+    endpoint = "/api/profile/public"
+    public = "/api/public/profiles/mandarin"
+    draft = client.get(endpoint).json()["draft"]
+    assert draft["design_revision"] == draft["cards_revision"] == 0
+    image = design()["image"]
+    payload = {
+        "slug": "mandarin", "headline": 'Досье "><script>', "is_public": True,
+        "expected_revision": 0, "avatar_image": image, "cover_image": image,
+        "appearance": {"avatar": "upload", "cover": "upload", "effect": "snow"},
+        "looks": [{"name": "Private look", "appearance": {"cover": "park"}}],
+        "showcase_order": ["cards", "contracts", "achievements", "bio", "bureau"],
+    }
+    saved = client.put(endpoint, json=payload)
+    assert saved.status_code == 200, saved.text
+    own = saved.json()["profile"]
+    assert own["design_revision"] == 1 and own["looks"][0]["name"] == "Private look"
+    assert client.put(endpoint, json=payload).status_code == 409
+    data = guest.get(public).json()["profile"]
+    assert data["appearance"] == own["appearance"] and data["showcase_order"] == payload["showcase_order"]
+    assert data["player"]["avatar_url"] is None
+    assert not {"looks", "design_revision", "cards_revision", "avatar_image", "cover_image"} & data.keys()
+    for kind in ("avatar", "cover"):
+        assert guest.get(own[kind + "_url"]).status_code == 404
+        graphic = guest.get(data[kind + "_url"])
+        assert graphic.content == client.get(own[kind + "_url"]).content
+        assert graphic.headers["cache-control"] == "private, no-store"
+        assert Image.open(BytesIO(graphic.content)).format == "WEBP"
+    page = guest.get("/u/mandarin")
+    assert page.status_code == 200 and "Мандарин &lt;script&gt;" in page.text
+    assert "Досье &quot;&gt;&lt;script&gt;" in page.text and "Private look" not in page.text
+    poster = "/u/mandarin/card.jpg"
+    assert page.text.count(poster + "?r=1") == 2
+    assert guest.head(poster).status_code == 200
+    card = guest.get(poster)
+    assert card.headers["content-type"] == "image/jpeg"
+    assert Image.open(BytesIO(card.content)).size == (1280, 640)
+
+    # A legacy edit must preserve the owner's uploads, order and saved styles.
+    minimal = {"slug": "mandarin", "is_public": True}
+    old = client.put(endpoint, json=minimal).json()["profile"]
+    assert all(own[key] == old[key] for key in ("appearance", "looks", "showcase_order"))
+    assert client.put(endpoint, json={**minimal, "cover_image": ""}).status_code == 422
+    assert client.put(endpoint, json={**minimal, "appearance": {"avatar": "initials"}}).status_code == 200
+    for kind in ("avatar", "cover"):
+        assert guest.get(data[kind + "_url"]).status_code == 404
+        assert client.get(own[kind + "_url"]).status_code == 200
+    assert client.put(endpoint, json={**minimal, "cover_image": "", "avatar_image": ""}).status_code == 200
+    assert client.get(own["cover_url"]).status_code == 404
+    for private in (True, False):
+        response = client.put(endpoint, json={**payload, "expected_revision": None, "is_public": not private})
+        assert response.status_code == 200
+        if not private:
+            with factory() as db:
+                db.get(User, user_id).status = "BANNED"
+                db.commit()
+        for path in (public, "/u/mandarin", poster, data["avatar_url"], data["cover_url"]):
+            assert guest.get(path).status_code == 404
+
+
+def test_profile_appearance_rejects_bad_inputs_without_partial_updates(community):
+    _, player = community
+    _, client = player()
+    endpoint = "/api/profile/public"
+    payload = {"slug": "noir", "theme": "NOIR"}
+    initial = client.put(endpoint, json=payload).json()["profile"]
+    assert initial["appearance"]["cover"] == "skyline"
+    for bad in (
+        {"appearance": {"ink": "url(https://example.org/)"}}, {"appearance": {"shade": 81}},
+        {"appearance": {"position": False}}, {"appearance": {"css": "body{}"}},
+        {"appearance": {"cover": "upload"}}, {"avatar_image": "broken"},
+        {"looks": [{"name": "a", "appearance": {}}] * 4},
+        {"looks": [{"name": "  ", "appearance": {}}]},
+        {"showcase_order": ["contracts", "bureau", "cards", "bio"]},
+        {"links": {"twitch": "https://name@twitch.tv/profile"}},
+        {"links": {"twitch": "https://[invalid"}},
+    ):
+        assert client.put(endpoint, json={**payload, **bad, "is_public": True}).status_code == 422
+    assert client.get(endpoint).json()["profile"]["design_revision"] == 1
+    assert client.get("/u/noir").status_code == 404
 
 
 def test_profile_pins_ownership_earned_seals_and_public_privacy(community):

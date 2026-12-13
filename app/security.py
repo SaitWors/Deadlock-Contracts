@@ -152,6 +152,8 @@ def _rate_rule(path: str) -> tuple[str, int, int] | None:
         return "companion-feedback", 5, 3600
     if path == "/api/foundation/events":
         return "foundation-events", 120, 60
+    if path.startswith("/u/") and path.endswith("/card.jpg"):
+        return "profile-card", 30, 60
     if path == "/api/admin/foundation-analytics":
         return "foundation-report", 15, 60
     if path in {"/api/archive/souls/extract", "/api/archive/souls/extract/preview", "/api/archive/souls/envelope"}:

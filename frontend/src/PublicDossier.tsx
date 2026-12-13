@@ -1,6 +1,7 @@
 import BureauAtmosphere from "./BureauAtmosphere"
 import BureauHeader from "./BureauHeader"
 import { MCGCredit, useLanguage } from "./i18n"
+import ProfileShare from "./community/ProfileShare"
 import DossierView from "./community/DossierView"
 import { useResource } from "./community/api"
 import { LoadState } from "./community/Shared"
@@ -44,7 +45,10 @@ export default function PublicDossier({ slug }: { slug: string }) {
         ) : !resource.data ? (
           <LoadState />
         ) : (
-          <DossierView profile={resource.data.profile} />
+          <DossierView
+            profile={resource.data.profile}
+            toolbar={<ProfileShare profile={resource.data.profile} />}
+          />
         )}
       </main>
       <footer className="community-footer">

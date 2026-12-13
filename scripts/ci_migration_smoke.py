@@ -96,6 +96,8 @@ def main() -> None:
         assert profile.show_bureau is False
         assert profile.showcase_order == ["contracts", "achievements", "bureau"]
         assert profile.pinned_contract_ids == []
+        assert profile.design is None and profile.design_revision == 0
+        assert profile.avatar_data is None and profile.cover_data is None
         bureau = db.get(PlayerBureau, bureau_id)
         assert bureau.status == "ACTIVE" and bureau.moderation_note == ""
         assert bureau.name == "Deadlock Migration" and bureau.owner_user_id == player_id

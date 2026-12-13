@@ -138,6 +138,22 @@ class Showcase(Strict):
         return values
 
 
+def apply_showcase(db: Session, user_id: str, payload: Showcase) -> None:
+    """Caller holds the player lock and owns the transaction."""
+    row = db.get(ArchiveShowcase, user_id)
+    if payload.revision != (row.revision if row else 0):
+        raise HTTPException(409, "Витрина изменилась. Обновите страницу / Refresh showcase")
+    ids = [str(value) for value in payload.card_ids]
+    if any(not service.owns_card(db, user_id, card_id) for card_id in ids):
+        raise HTTPException(422, "Выберите карточки из своей коллекции / Choose owned cards")
+    if row is None:
+        row = ArchiveShowcase(user_id=user_id, revision=0)
+        db.add(row)
+    row.card_ids = ids
+    row.is_public = payload.is_public
+    row.revision += 1
+
+
 class Favorite(Strict):
     favorite: bool = Field(strict=True)
     scope: EconomyScope = "REAL"
@@ -285,18 +301,7 @@ def build_router(require_permission, effective_role, require_reward_owner, can_m
     @router.put("/archive/showcase", dependencies=[Depends(require_csrf)])
     def save_showcase(payload: Showcase, user: User = Depends(require_user), db: Session = Depends(get_db)):
         lock_user(db, user.id)
-        row = db.get(ArchiveShowcase, user.id)
-        if payload.revision != (row.revision if row else 0):
-            raise HTTPException(409, "Витрина изменилась. Обновите страницу / Refresh showcase")
-        ids = [str(value) for value in payload.card_ids]
-        if any(not service.owns_card(db, user.id, card_id) for card_id in ids):
-            raise HTTPException(422, "Выберите карточки из своей коллекции / Choose owned cards")
-        if row is None:
-            row = ArchiveShowcase(user_id=user.id, revision=0)
-            db.add(row)
-        row.card_ids = ids
-        row.is_public = payload.is_public
-        row.revision += 1
+        apply_showcase(db, user.id, payload)
         db.commit()
         return service.showcase_settings(db, user.id)
 

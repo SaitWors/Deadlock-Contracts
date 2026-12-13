@@ -21,6 +21,9 @@ LIMITS = {
     "javascript_total": 895_000,
     "javascript_winter_lazy": 35_000,
     "javascript_winter_integration": 8_000,
+    # The editor and public profile must remain separate dynamic entries.
+    # Shared JavaScript still counts against the ordinary budget.
+    "javascript_profile_lazy": 26_000,
     "javascript_shared": 855_000,
     "javascript_souls": 31_000,
     "javascript_relay_scheduler": 10_000,
@@ -30,6 +33,7 @@ LIMITS = {
     # Measured 468,676 B; retain a narrow 25 KB increase for the new stylesheet.
     "css_total": 478_000,
     "css_winter_lazy": 12_000,
+    "css_profile_lazy": 16_000,
     "largest_image": 600_000,
     # Three mascot poses + four city/interior WebPs, all < 290 KB individually.
     # Measured 2.96 MB for every asset including fonts; artwork below fold is lazy.
@@ -37,6 +41,7 @@ LIMITS = {
 }
 IMAGE_SUFFIXES = {".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"}
 SOULS_LAZY_ENTRIES = ("SoulWallet", "SoulsAdmin", "ExtractDialog", "SoulShatter")
+PROFILE_LAZY_ENTRIES = ("src/ProfileStudio.tsx", "src/PublicDossier.tsx")
 WINTER_LAZY_ENTRIES = (
     "src/winter/WinterEvent.tsx", "src/winter/WinterTheme.tsx",
     "src/admin/WinterAdmin.tsx", "src/archive/WinterGift.tsx",
@@ -96,28 +101,41 @@ def souls_size(dist: Path, entry: EntryScripts) -> int:
     return sum((dist / file).stat().st_size for file in files)
 
 
-def winter_size(dist: Path, entry: EntryScripts) -> tuple[int, int]:
+def lazy_size(dist: Path, entry: EntryScripts, sources: tuple[str, ...], label: str) -> tuple[int, int]:
     manifest_path = dist / ".vite" / "manifest.json"
     if not manifest_path.is_file():
         return 0, 0
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     scripts, styles = set(), set()
-    other_css = {name for source, item in manifest.items() if source not in WINTER_LAZY_ENTRIES
-                 for name in item.get("css", ())}
-    for source in WINTER_LAZY_ENTRIES:
+    for source in sources:
         chunk = manifest[source]
         file = Path(chunk["file"])
         if (file.parent != Path("assets") or file.suffix != ".js" or file.name in entry.paths
                 or not chunk.get("isDynamicEntry")
                 or any(source in item.get("imports", ()) for item in manifest.values())):
-            raise ValueError(f"{source} must remain a lazy Winter Ritual chunk")
+            raise ValueError(f"{source} must remain a lazy {label} chunk")
         scripts.add(file)
-        for name in chunk.get("css", ()):
+
+    style_owners = set(sources)
+    if sources == PROFILE_LAZY_ENTRIES:
+        # Vite extracts the shared dossier renderer. Count its styles here only
+        # while both profile screens are its sole consumers.
+        common = set.intersection(*(set(manifest[source].get("imports", ())) for source in sources))
+        for key in common:
+            if manifest[key].get("isEntry") or manifest[key].get("isDynamicEntry"):
+                continue
+            if not any(key in item.get("imports", ()) or key in item.get("dynamicImports", ())
+                       for name, item in manifest.items() if name not in sources):
+                style_owners.add(key)
+    other_css = {name for source, item in manifest.items() if source not in style_owners
+                 for name in item.get("css", ())}
+    for source in style_owners:
+        for name in manifest[source].get("css", ()):
             if name in other_css:
                 continue  # Common style sheets still count against the existing CSS limit.
             css = Path(name)
             if css.parent != Path("assets") or css.suffix != ".css":
-                raise ValueError(f"Unexpected Winter Ritual style sheet: {name}")
+                raise ValueError(f"Unexpected {label} style sheet: {name}")
             styles.add(css)
     return (sum((dist / file).stat().st_size for file in scripts),
             sum((dist / file).stat().st_size for file in styles))
@@ -141,7 +159,8 @@ def main() -> int:
         relay_scheduler = relay_chunk_size(dist, entry, "RelayScheduler")
         relay_community = relay_chunk_size(dist, entry, "RelayCommunity")
         souls_javascript = souls_size(dist, entry)
-        winter_js, winter_css = winter_size(dist, entry)
+        winter_js, winter_css = lazy_size(dist, entry, WINTER_LAZY_ENTRIES, "Winter Ritual")
+        profile_js, profile_css = lazy_size(dist, entry, PROFILE_LAZY_ENTRIES, "profile")
     except (KeyError, OSError, TypeError, ValueError) as error:
         print(f"[frontend-budget] {error}", file=sys.stderr)
         return 2
@@ -153,7 +172,7 @@ def main() -> int:
     # Seasonal screens and artwork have their own lazy limits. Budget the measured
     # 7.8 kB of shared entry, editor and archive integration separately as well.
     # Initial JavaScript, ordinary CSS and the complete asset limit stay unchanged.
-    ordinary_js = javascript_total - winter_js
+    ordinary_js = javascript_total - winter_js - profile_js
     shared_js = ordinary_js - relay_scheduler - relay_community - souls_javascript
     integration = max(0, ordinary_js - LIMITS["javascript_total"],
                       shared_js - LIMITS["javascript_shared"]) if winter_js else 0
@@ -161,13 +180,15 @@ def main() -> int:
         "javascript_total": ordinary_js - integration,
         "javascript_winter_lazy": winter_js,
         "javascript_winter_integration": integration,
+        "javascript_profile_lazy": profile_js,
         "javascript_shared": shared_js - integration,
         "javascript_souls": souls_javascript,
         "javascript_relay_scheduler": relay_scheduler,
         "javascript_relay_community": relay_community,
         "initial_javascript": initial_javascript,
-        "css_total": css_total - winter_css,
+        "css_total": css_total - winter_css - profile_css,
         "css_winter_lazy": winter_css,
+        "css_profile_lazy": profile_css,
         "largest_image": largest_image,
         "assets_total": assets_total,
     }

@@ -557,8 +557,11 @@ def showcase_settings(db, user_id):
 def profile_cards(db, user_id, *, public_slug=None):
     row = db.get(ArchiveShowcase, user_id)
     visible = bool(row and row.is_public)
+    settings = {"show_cards": visible}
+    if not public_slug:
+        settings["cards_revision"] = row.revision if row else 0
     if not row or (public_slug and not visible):
-        return {"show_cards": visible, "cards": []}
+        return {**settings, "cards": []}
     cards = {card.id: card for card in db.scalars(select(ArchiveCard).where(ArchiveCard.id.in_(row.card_ids)))}
     result = []
     for card_id in row.card_ids:
@@ -568,7 +571,7 @@ def profile_cards(db, user_id, *, public_slug=None):
         if public_slug:
             card["image_url"] = f"/api/public/players/{public_slug}/archive/cards/{card_id}/image"
         result.append(card)
-    return {"show_cards": visible, "cards": result}
+    return {**settings, "cards": result}
 
 
 def _daily_window(scope, now=None):
