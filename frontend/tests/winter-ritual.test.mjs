@@ -21,7 +21,9 @@ before(async () => {
   code = result[0].output.find((item) => item.type === "chunk").code
 })
 
-function status(now, { closed = false, total = 0 } = {}) {
+const targets = [25, 50, 100, 150, 175, 200, 250]
+
+function status(now, { closed = false, total = 0, thresholds = targets } = {}) {
   const start = new Date(now - 3600000).toISOString()
   const end = new Date(now + (closed ? -1000 : 3600000)).toISOString()
   return {
@@ -42,7 +44,7 @@ function status(now, { closed = false, total = 0 } = {}) {
           participants: total > 0 ? 1 : 0,
           personal: total,
           minimum_contribution: 1,
-          stages: [25, 50, 100, 150, 175, 200, 250].map((target, index) => ({
+          stages: thresholds.map((target, index) => ({
             stage: index + 1,
             target,
             reward: false,
@@ -99,13 +101,20 @@ test("winter decoration honors opt-out and rolls back when the season ends", asy
   const data = { current: status(now) }
   const { w, doc, act } = await setup(t, data)
   assert.equal(doc.documentElement.dataset.winterTheme, "true")
-  assert.equal(doc.querySelector(".winter-tree-layer"), null)
+  const treeStage = () => Number(doc.querySelector("canvas.winter-tree").dataset.stage)
+  const selected = () =>
+    [...doc.querySelectorAll('.winter-stop[aria-pressed="true"]')].map((button) =>
+      Number(button.textContent),
+    )
+  assert.equal(treeStage(), 0)
+  assert.deepEqual(selected(), [targets[0]])
   assert.ok(doc.querySelector(".winter-event-timer time"))
   assert.ok(doc.querySelector(".winter-snow i"))
-  for (const [index, total] of [25, 50, 100, 150, 175, 200, 250].entries()) {
+  for (const [index, total] of targets.entries()) {
     data.current = status(now, { total })
     await act(async () => doc.dispatchEvent(new w.Event("visibilitychange")))
-    assert.equal(doc.querySelectorAll(".winter-tree-layer").length, index + 1)
+    assert.equal(treeStage(), index + 1)
+    assert.deepEqual(selected(), [targets[index + 1] ?? total])
   }
   const disable = [...doc.querySelectorAll("button")].find((item) =>
     item.textContent.includes("Disable holiday effects"),
@@ -119,6 +128,58 @@ test("winter decoration honors opt-out and rolls back when the season ends", asy
   await act(async () => doc.dispatchEvent(new w.Event("visibilitychange")))
   assert.equal(doc.querySelector(".winter-event"), null)
   assert.equal(doc.querySelector("link").getAttribute("href"), "/brand/favicon.ico")
+})
+
+test("custom milestones separate preview from claim and ignore stale reward status", async (t) => {
+  const thresholds = [5, 10, 15, 20, 25, 30, 40]
+  const data = { current: status(Date.now(), { total: 17, thresholds }) }
+  for (const step of data.current.event.stages) {
+    step.reward = true
+    step.claimable = step.stage === 2 || step.stage === 3
+  }
+  const { w, doc, act } = await setup(t, data)
+  const stale = structuredClone(data.current)
+  const posts = []
+  let refreshes = 0
+  let finish
+  w.fetch = async (url, init) => {
+    if (url === "/api/public/winter" && init.method !== "POST") {
+      refreshes++
+      return { ok: true, json: async () => stale }
+    }
+    posts.push([url, init.headers.get("X-CSRF-Token")])
+    return new Promise((resolve) => {
+      finish = () => resolve({ ok: true, json: async () => ({}) })
+    })
+  }
+  const stops = [...doc.querySelectorAll(".winter-stop")]
+  const claim = () => doc.querySelector(".winter-detail button")
+  const detail = () => doc.querySelector(".winter-detail").textContent
+  assert.deepEqual(
+    stops.map((button) => Number(button.textContent)),
+    thresholds,
+  )
+  assert.equal(doc.querySelector('[role="progressbar"]').getAttribute("aria-valuemax"), "40")
+  assert.equal(stops[1].getAttribute("aria-pressed"), "true")
+  await act(async () => stops[0].click())
+  assert.match(detail(), /Milestone reached/)
+  assert.equal(claim(), null)
+  await act(async () => stops[3].click())
+  assert.match(detail(), /Points left · 3/)
+  assert.equal(claim(), null)
+  await act(async () => stops[1].click())
+  assert.equal(posts.length, 0)
+  await act(async () => claim().click())
+  assert.ok(claim().disabled)
+  await act(async () => claim().click())
+  await act(async () => finish())
+  assert.equal(refreshes, 1)
+  assert.deepEqual(posts, [["/api/winter/rewards/2/claim", "test-csrf"]])
+  assert.equal(stops[2].getAttribute("aria-pressed"), "true")
+  assert.equal(claim().textContent, "Claim pack")
+  await act(async () => stops[1].click())
+  assert.match(detail(), /Pack claimed/)
+  assert.equal(claim(), null)
 })
 
 function receipt() {
