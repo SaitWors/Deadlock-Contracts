@@ -63,12 +63,13 @@ def frontend_shell() -> str:
 
 def metadata(*, title: str, description: str, language: str, base: str,
              path: str | None, index: bool = True,
+             image_path: str = "/social-preview.jpg",
              alternates: dict[str, str] | None = None) -> str:
     """All URLs originate in configured APP_BASE_URL, never request Host/query."""
     base = base.rstrip("/")
     canonical = base + path if path is not None else None
     robots = "index, follow" if index else "noindex, follow"
-    image = base + "/social-preview.jpg"
+    image = base + image_path
     tags = [f"<title>{escape(title)}</title>",
             f'<meta name="description" content="{escape(description, quote=True)}">',
             f'<meta name="robots" content="{robots}">',
@@ -115,10 +116,11 @@ def _with_metadata(shell: str, tags: str, language: str) -> str:
 
 def render_document(*, title: str, description: str, body: str, language: str,
                     base: str, path: str | None, shell: str | None = None,
+                    image_path: str = "/social-preview.jpg",
                     index: bool = True, alternates: dict[str, str] | None = None) -> str:
     source = frontend_shell() if shell is None else shell
     source = _with_metadata(source, metadata(title=title, description=description,
-        language=language, base=base, path=path, index=index, alternates=alternates), language)
+        language=language, base=base, path=path, index=index, image_path=image_path, alternates=alternates), language)
     # A self-contained style owner keeps server documents readable before hydration.
     assets = ""
     if '/static/nightshift-documents.css' not in source:

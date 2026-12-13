@@ -70,8 +70,31 @@ export type Showcase = {
   rarity: string
   reward_xp: number
 }
-export type Module = "contracts" | "achievements" | "bureau"
+export type Module = "contracts" | "achievements" | "bureau" | "cards" | "bio"
+export type ProfileDesign = {
+  accent: string
+  ink: string
+  cover: "eclipse" | "uptown" | "skyline" | "park" | "plain" | "upload" | "card"
+  position: number
+  shade: number
+  height: "wide" | "compact" | "cinema"
+  effect: "none" | "dust" | "rain" | "snow"
+  avatar: "steam" | "upload" | "card" | "initials"
+  shape: "circle" | "square" | "arch"
+  frame: "orbit" | "rays" | "double" | "none"
+  font: "poster" | "sans" | "serif" | "mono"
+  layout: "right" | "left" | "column"
+  gallery: "row" | "fan" | "focus"
+}
 export type Profile = {
+  appearance?: ProfileDesign
+  looks?: { name: string; appearance: ProfileDesign }[]
+  design_revision?: number
+  avatar_url?: string
+  cover_url?: string
+  avatar_image?: string
+  cover_image?: string
+  cards_revision?: number
   show_cards?: boolean
   cards?: import("../archive/types").Card[]
   slug: string

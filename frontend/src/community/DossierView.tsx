@@ -1,9 +1,15 @@
-import type { ReactNode } from "react"
+import { useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { useTilt } from "../motion"
+import type { Card } from "../archive/types"
+import Icon from "../icons/Icon"
+import { ProfilePortrait, ProfileCover } from "./Portrait"
+import { moduleOrder, standard } from "./profile-design"
 import { BureauEmblem, appearanceOf } from "./BureauIdentity"
 import { contractTitle, useLanguage } from "../i18n"
 import { Seal } from "./Shared"
 import type { Module, Profile } from "./types"
 import CardPreview from "../archive/CardPreview"
+import "./dossier.css"
 
 export function visibleProfile(profile: Profile): Profile {
   const achievements =
@@ -12,6 +18,9 @@ export function visibleProfile(profile: Profile): Profile {
       : []
   return {
     ...profile,
+    looks: undefined,
+    available_contracts: undefined,
+    pinned_contract_ids: undefined,
     stats: profile.show_stats ? profile.stats : null,
     player: {
       ...profile.player,
@@ -49,6 +58,60 @@ export function dossierMode(mode: string) {
   return modeNames[mode] ?? mode.replace(/_/g, " ")
 }
 
+function CardGallery({ cards, style }: { cards: Card[]; style: string }) {
+  const { language } = useLanguage()
+  const [selected, setSelected] = useState<Card>()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const tilt = useTilt(14)
+  return (
+    <>
+      <div className="dossier-card-showcase" data-gallery={style}>
+        {cards.map((card) => (
+          <button
+            key={card.id}
+            type="button"
+            {...tilt}
+            aria-label={`${card.hero_name} · ${card.title} · ${card.rank}`}
+            onClick={() => {
+              setSelected(card)
+              dialog.current?.showModal()
+            }}
+          >
+            <CardPreview card={card} />
+          </button>
+        ))}
+      </div>
+      <dialog
+        className="dossier-art"
+        ref={dialog}
+        onClose={() => setSelected(undefined)}
+        aria-label={selected?.title}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) dialog.current?.close()
+        }}
+      >
+        <button
+          type="button"
+          aria-label={language === "ru" ? "Закрыть" : "Close"}
+          onClick={() => dialog.current?.close()}
+        >
+          <Icon name="x" />
+        </button>
+        {selected && (
+          <>
+            <CardPreview card={selected} preloadArtwork />
+            <strong>
+              {selected.hero_name} · {selected.title}
+            </strong>
+            {selected.artist && <span>{selected.artist}</span>}
+            {selected.description && <p>{selected.description}</p>}
+          </>
+        )}
+      </dialog>
+    </>
+  )
+}
+
 export default function DossierView({
   profile,
   toolbar,
@@ -69,12 +132,47 @@ export default function DossierView({
   const hasCards = Boolean(cards?.length)
   const links = Object.entries(profile.links).filter(([, href]) => /^https:\/\//i.test(href))
   const { level_xp: levelXp, next_level_xp: nextLevelXp } = player
-  const order: Module[] = profile.showcase_order || ["contracts", "achievements", "bureau"]
+  const order = moduleOrder(profile)
+  const design = profile.appearance ?? standard
   const modules: Record<Module, ReactNode> = {
-    contracts: profile.show_showcase && (
+    bio: profile.bio && <p className="dossier-bio">{profile.bio}</p>,
+    cards: (hasCards || onCollection) && (
       <section className="dossier-module">
         <header>
-          <h2>{ru ? "Избранные контракты" : "Featured contracts"}</h2>
+          <div>
+            <h2>
+              <Icon name="layers" />
+              {ru ? "Витрина карточек" : "Card showcase"}
+            </h2>
+            {!profile.show_cards && hasCards && (
+              <small>{ru ? "Скрыта от посетителей" : "Hidden from visitors"}</small>
+            )}
+          </div>
+          {onCollection && (
+            <button type="button" className="dc-ghost dossier-compact" onClick={onCollection}>
+              {ru ? "Коллекция" : "Collection"}
+              <Icon name="arrow-up-right" size={14} />
+            </button>
+          )}
+        </header>
+        {cards?.length ? (
+          <CardGallery cards={cards} style={design.gallery} />
+        ) : (
+          <p className="dossier-empty">
+            {ru
+              ? "Закрепите до трёх любимых карточек в редакторе профиля."
+              : "Pin up to three favorite cards in the profile editor."}
+          </p>
+        )}
+      </section>
+    ),
+    contracts: profile.show_showcase && (profile.showcase.length > 0 || onCollection) && (
+      <section className="dossier-module">
+        <header>
+          <h2>
+            <Icon name="file-text" />
+            {ru ? "Избранные контракты" : "Featured contracts"}
+          </h2>
           <span>{profile.showcase.length} / 3</span>
         </header>
         {profile.showcase.length ? (
@@ -96,32 +194,40 @@ export default function DossierView({
         )}
       </section>
     ),
-    achievements: profile.show_achievements && profile.show_stats && (
-      <section className="dossier-module">
-        <header>
-          <h2>{ru ? "Печати" : "Seals"}</h2>
-          <span>{earned.length}</span>
-        </header>
-        {earned.length ? (
-          <ul className="dossier-seals">
-            {earned.map((item) => (
-              <li key={item.id} title={item.description[language]}>
-                <Seal item={item} />
-                <span>{item.title[language]}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="dossier-empty">
-            {ru ? "Пока нет полученных печатей." : "No seals earned yet."}
-          </p>
-        )}
-      </section>
-    ),
+    achievements: profile.show_achievements &&
+      profile.show_stats &&
+      (earned.length > 0 || onCollection) && (
+        <section className="dossier-module">
+          <header>
+            <h2>
+              <Icon name="medal" />
+              {ru ? "Печати" : "Seals"}
+            </h2>
+            <span>{earned.length}</span>
+          </header>
+          {earned.length ? (
+            <ul className="dossier-seals">
+              {earned.map((item) => (
+                <li key={item.id} title={item.description[language]}>
+                  <Seal item={item} />
+                  <span>{item.title[language]}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="dossier-empty">
+              {ru ? "Пока нет полученных печатей." : "No seals earned yet."}
+            </p>
+          )}
+        </section>
+      ),
     bureau: bureau && (
       <section className="dossier-module">
         <header>
-          <h2>{ru ? "Бюро" : "Bureau"}</h2>
+          <h2>
+            <Icon name="building-2" />
+            {ru ? "Бюро" : "Bureau"}
+          </h2>
           <span>
             {bureau.member_count} / {bureau.capacity}
           </span>
@@ -151,18 +257,17 @@ export default function DossierView({
   }
 
   return (
-    <article className={`dossier-view theme-${profile.theme.toLowerCase()}`}>
+    <article
+      className={`dossier-view theme-${profile.theme.toLowerCase()}`}
+      style={{ "--folio-accent": design.accent, "--folio-ink": design.ink } as CSSProperties}
+      data-layout={design.layout}
+      data-font={design.font}
+    >
       <div className="dossier-header">
-        <div className="dossier-cover" aria-hidden="true" />
+        <ProfileCover profile={profile} />
         <div className="dossier-identity">
-          {player.avatar_url ? (
-            <img className="dossier-avatar" src={player.avatar_url} alt="" />
-          ) : (
-            <span className="dossier-avatar dossier-avatar-fallback" aria-hidden="true">
-              DC
-            </span>
-          )}
-          <div>
+          <ProfilePortrait profile={profile} />
+          <div className="dossier-title">
             <h1>{player.display_name}</h1>
             <div className="dossier-handle">
               <span>@{profile.slug}</span>
@@ -200,43 +305,14 @@ export default function DossierView({
         </div>
         {toolbar && <div className="dossier-toolbar">{toolbar}</div>}
       </div>
-      <div className="dossier-columns">
+      <div className="dossier-columns" data-empty={!order.some((key) => modules[key]) || undefined}>
         <div className="dossier-main">
-          {profile.bio && <p className="dossier-bio">{profile.bio}</p>}
-          {(hasCards || onCollection) && (
-            <section className="dossier-module">
-              <header>
-                <div>
-                  <h2>{ru ? "Витрина карточек" : "Card showcase"}</h2>
-                  {!profile.show_cards && hasCards && (
-                    <small>{ru ? "Скрыта от посетителей" : "Hidden from visitors"}</small>
-                  )}
-                </div>
-                {onCollection && (
-                  <button type="button" className="dc-ghost dossier-compact" onClick={onCollection}>
-                    {ru ? "Коллекция" : "Collection"}
-                  </button>
-                )}
-              </header>
-              {cards?.length ? (
-                <div className="dossier-card-showcase">
-                  {cards.map((card) => (
-                    <CardPreview key={card.id} card={card} />
-                  ))}
-                </div>
-              ) : (
-                <p className="dossier-empty">
-                  {ru
-                    ? "Выберите до трёх карточек для профиля в коллекции."
-                    : "Choose up to three cards for your profile in your collection."}
-                </p>
-              )}
-            </section>
-          )}
           {order
             .filter((key) => modules[key])
             .map((key) => (
-              <div key={key}>{modules[key]}</div>
+              <div key={key} data-showcase={key}>
+                {modules[key]}
+              </div>
             ))}
         </div>
         {(featured || stats || links.length > 0) && (
@@ -255,7 +331,10 @@ export default function DossierView({
             )}
             {stats && (
               <section>
-                <h2>{ru ? "Статистика" : "Stats"}</h2>
+                <h2>
+                  <Icon name="chart-no-axes-column-increasing" />
+                  {ru ? "Статистика" : "Stats"}
+                </h2>
                 <dl>
                   <div>
                     <dt>{ru ? "Контракты завершены" : "Contracts completed"}</dt>

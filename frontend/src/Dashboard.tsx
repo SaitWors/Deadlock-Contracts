@@ -4,7 +4,6 @@ import { useAdminCopy } from "./admin/admin-copy"
 import SvgIcon, { type IconName } from "./icons/Icon"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { NightshiftNav } from "./nightshift-layout"
-import ProfileStudio from "./ProfileStudio"
 import ContractRelay from "./ContractRelay"
 import BureauHeader from "./BureauHeader"
 import soulsIcon from "./souls/souls.png"
@@ -61,6 +60,7 @@ import {
 } from "./i18n"
 
 const ArchivePage = lazy(() => import("./archive/ArchivePage"))
+const ProfileStudio = lazy(() => import("./ProfileStudio"))
 const SoulWallet = lazy(() => import("./souls/SoulWallet"))
 const SoulsAdmin = lazy(() => import("./souls/SoulsAdmin"))
 const BureauGuide = lazy(() => import("./BureauGuide"))
@@ -2781,18 +2781,26 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
           {tab === "bureaus" && <Bureaus csrf={csrf} slug={bureauSlug} onSelect={openBureau} />}
           {tab === "profile" && (
             <>
-              <ProfileStudio
-                csrf={csrf}
-                onNotice={setNotice}
-                onBureau={openBureau}
-                onCollection={() => setTab("collection")}
-                identity={{
-                  display_name: user.display_name,
-                  avatar_url: user.avatar_url,
-                  badges: user.badges,
-                }}
-                progression={progression}
-              />
+              <Suspense
+                fallback={
+                  <p role="status">
+                    {language === "ru" ? "Открываем профиль…" : "Loading profile…"}
+                  </p>
+                }
+              >
+                <ProfileStudio
+                  csrf={csrf}
+                  onNotice={setNotice}
+                  onBureau={openBureau}
+                  onCollection={() => setTab("collection")}
+                  identity={{
+                    display_name: user.display_name,
+                    avatar_url: user.avatar_url,
+                    badges: user.badges,
+                  }}
+                  progression={progression}
+                />
+              </Suspense>
               <details className="profile-account-settings" open={companionLink || undefined}>
                 <summary>
                   {language === "ru"

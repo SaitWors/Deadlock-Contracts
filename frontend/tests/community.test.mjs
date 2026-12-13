@@ -543,6 +543,123 @@ test("visitor preview honors privacy and profile save prevents duplicate posts",
   await api.act(async () => root.unmount())
 })
 
+test("studio previews changes and submits the owned showcase with both revisions", async () => {
+  const value = {
+    ...profile(),
+    design_revision: 7,
+    cards_revision: 3,
+    cards: [],
+    show_cards: false,
+  }
+  const card = {
+    id: "card-a",
+    title: "Night train",
+    hero_name: "Haze",
+    rank: "S",
+    image_url: "/art",
+  }
+  let saved
+  const { doc, w, api } = runtime(async (url, init) => {
+    if (url.startsWith("/api/archive/inventory")) {
+      assert.match(url, /scope=REAL/)
+      return response({ items: [{ card }], total: 1 })
+    }
+    if (init.method === "PUT") saved = JSON.parse(init.body)
+    return response({ profile: value })
+  }, "en")
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "profile", {
+      csrf: "csrf-fixture",
+      onNotice() {},
+      onBureau() {},
+    })
+  })
+  const click = async (label) => api.act(async () => button(doc, label).click())
+  const select = async (label) =>
+    api.act(async () => doc.querySelector('[aria-label="' + label + '"]').click())
+  await click("Edit profile")
+  await click("Noir")
+  assert.equal(doc.querySelector(".dossier-view").dataset.font, "serif")
+  await select("Undo change")
+  assert.equal(doc.querySelector(".dossier-view").dataset.font, "poster")
+  await select("Redo change")
+  await api.act(async () =>
+    inputValue(w, doc.querySelector('[aria-label="Style name"]'), "Rainy night"),
+  )
+  await click("Remember")
+  await click("Cards")
+  await select("Night train · Haze · S")
+  assert.equal(doc.querySelector(".dossier-card-showcase"), null)
+  await api.act(async () => doc.querySelector(".studio-controls .community-check input").click())
+  await click("Focus")
+  assert.equal(doc.querySelector(".dossier-card-showcase").dataset.gallery, "focus")
+  await click("Displays")
+  await select("Move up Cards")
+  await click("Left")
+  await click("Preview as visitor")
+  assert.equal(doc.querySelector(".dossier-view").dataset.layout, "left")
+  assert.doesNotMatch(doc.body.textContent, /Rainy night/)
+  assert.equal(saved, undefined)
+  await click("Back to editing")
+  await click("Save profile")
+  assert.equal(saved.expected_revision, 7)
+  assert.equal(saved.appearance.effect, "rain")
+  assert.equal(saved.looks[0].name, "Rainy night")
+  assert.equal(saved.looks[0].appearance.gallery, "row")
+  assert.deepEqual(saved.card_showcase, { revision: 3, is_public: true, card_ids: ["card-a"] })
+  assert.deepEqual(saved.showcase_order, ["cards", "bio", "contracts", "achievements", "bureau"])
+  await api.act(async () => root.unmount())
+})
+
+test("trying another player's style never copies content or publishes the visitor", async () => {
+  const own = { ...profile(), player: { ...profile().player, display_name: "My identity" } }
+  const other = {
+    ...profile(),
+    slug: "artist",
+    is_public: true,
+    bio: "Private to this page",
+    cover_url: "/foreign",
+    appearance: {
+      cover: "upload",
+      avatar: "upload",
+      font: "mono",
+      effect: "snow",
+      accent: "#dd8833",
+      ink: "#111111",
+    },
+  }
+  let saved
+  const { doc, w, api } = runtime(async (url, init) => {
+    if (init.method === "PUT") saved = JSON.parse(init.body)
+    return response({ profile: url === "/api/public/profiles/artist" ? other : own })
+  }, "en")
+  w.history.replaceState(null, "", "/#profile/style/artist")
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "profile", {
+      csrf: "csrf-fixture",
+      onNotice() {},
+      onBureau() {},
+    })
+  })
+  assert.equal(doc.querySelector(".dossier-view").dataset.font, "mono")
+  assert.match(doc.body.textContent, /My identity/)
+  assert.doesNotMatch(doc.body.textContent, /Private to this page/)
+  assert.equal(doc.querySelector('img[src="/foreign"]'), null)
+  await api.act(async () => button(doc, "Open in editor").click())
+  assert.equal(saved, undefined)
+  assert.equal(w.location.hash, "#profile")
+  await api.act(async () => button(doc, "Save profile").click())
+  assert.equal(saved.appearance.cover, "eclipse")
+  assert.equal(saved.appearance.avatar, "steam")
+  assert.equal(saved.appearance.font, "mono")
+  assert.equal(saved.is_public, false)
+  assert.equal(saved.slug, own.slug)
+  assert.equal(saved.card_showcase, undefined)
+  await api.act(async () => root.unmount())
+})
+
 test("profile draft survives locale change, guest preview and a rejected save", async () => {
   const value = { ...profile(), is_public: true, public_url: "/u/profile-test" }
   const { doc, w, api } = runtime(async (_url, init) => {

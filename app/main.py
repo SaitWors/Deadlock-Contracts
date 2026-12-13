@@ -21,13 +21,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import String, and_, cast, delete, exists, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, undefer
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import SUPPORT_BOT_URL, settings
 from . import seo
 from .db import Base, SessionLocal, engine, get_db
 from .community import router as community_router
+from .archive_packs import Showcase, apply_showcase
+from .services import profile_design
+from .services.archive import lock_user
 from .case_completion import router as case_completion_router
 from .companion_feedback import router as companion_feedback_router
 from .contract_relay import build_admin_router as build_contract_relay_admin_router, player_router as contract_relay_player_router
@@ -352,7 +355,14 @@ class PublicProfileUpdateRequest(StrictModel):
     show_showcase: bool = True
     show_links: bool = True
     links: dict[str, str] = Field(default_factory=dict)
-    showcase_order: list[Literal["contracts", "achievements", "bureau"]] = Field(default_factory=lambda: ["contracts", "achievements", "bureau"], min_length=3, max_length=3)
+    showcase_order: list[Literal["contracts", "achievements", "bureau", "bio", "cards"]] = Field(
+        default_factory=lambda: ["contracts", "achievements", "bureau"], min_length=3, max_length=5)
+    expected_revision: int | None = Field(default=None, ge=0, strict=True)
+    appearance: profile_design.Appearance | None = None
+    looks: list[profile_design.Look] | None = Field(default=None, max_length=3)
+    avatar_image: str | None = Field(default=None, max_length=400_000)
+    cover_image: str | None = Field(default=None, max_length=400_000)
+    card_showcase: Showcase | None = None
     pinned_contract_ids: list[UUID] = Field(default_factory=list, max_length=3)
     featured_achievement: str | None = Field(default=None, max_length=32)
     show_achievements: bool = True
@@ -844,8 +854,13 @@ def _clean_profile_links(values: dict[str, str] | None) -> dict[str, str]:
             continue
         if len(value) > 240:
             raise HTTPException(422, f"Ссылка {key} слишком длинная")
-        parsed = urlparse(value)
-        if parsed.scheme not in {"https"} or (parsed.hostname or "").lower() not in PROFILE_LINK_HOSTS[key]:
+        try:
+            parsed = urlparse(value)
+            valid = (parsed.scheme == "https" and parsed.hostname in PROFILE_LINK_HOSTS[key]
+                     and parsed.username is None and parsed.port in (None, 443) and "\\" not in value)
+        except ValueError:
+            valid = False
+        if not valid:
             raise HTTPException(422, f"Для {key} разрешена только официальная HTTPS-ссылка")
         result[key] = value
     return result
@@ -901,8 +916,10 @@ def _public_profile_payload(db: Session, user: User, profile: PublicProfile, *, 
     collection = achievement_collection(db, user.id) if private or (profile.show_achievements and profile.show_stats) else None
     achievements = collection["items"] if collection else []
     featured = next((item for item in achievements if item["id"] == profile.featured_achievement and item["earned"]), None)
+    presentation = profile_design.presentation(profile, private=private)
     payload = {
         **profile_cards(db, user.id, public_slug=None if private else profile.slug),
+        **presentation,
         "slug": profile.slug,
         "headline": profile.headline,
         "bio": profile.bio,
@@ -920,7 +937,7 @@ def _public_profile_payload(db: Session, user: User, profile: PublicProfile, *, 
         "links": dict(profile.links or {}) if (private or profile.show_links) else {},
         "player": {
             "display_name": user.display_name,
-            "avatar_url": user.avatar_url,
+            "avatar_url": user.avatar_url if private or presentation["appearance"]["avatar"] == "steam" else None,
             "badges": _display_badges(user),
             "level": progression["level"],
             # XP is a progression statistic; respect the public stats toggle.
@@ -2225,8 +2242,11 @@ def my_public_profile(user: User = Depends(require_user), db: Session = Depends(
 @app.put("/api/profile/public", dependencies=[Depends(require_csrf)])
 def update_public_profile(payload: PublicProfileUpdateRequest, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
     links = _clean_profile_links(payload.links)
-    if len(set(payload.showcase_order)) != 3:
-        raise HTTPException(422, "Витрины не должны повторяться")
+    modules = {"contracts", "achievements", "bureau"}
+    order = set(payload.showcase_order)
+    if len(order) != len(payload.showcase_order) or order not in (modules, modules | {"bio", "cards"}):
+        raise HTTPException(422, "Укажите каждую витрину один раз / Include each showcase once")
+    lock_user(db, user.id)
     pins = [str(item) for item in payload.pinned_contract_ids]
     if len(set(pins)) != len(pins) or (pins and len(_profile_showcase(db, user, pinned_ids=pins)) != len(pins)):
         raise HTTPException(422, "Закрепить можно только свои завершённые контракты с наградой")
@@ -2238,8 +2258,13 @@ def update_public_profile(payload: PublicProfileUpdateRequest, user: User = Depe
     if collision is not None:
         raise HTTPException(409, "Этот public handle уже занят")
     profile = db.scalar(select(PublicProfile).where(PublicProfile.user_id == user.id))
+    if payload.expected_revision is not None and payload.expected_revision != (profile.design_revision if profile else 0):
+        raise HTTPException(409, "Профиль изменён в другой вкладке. Обновите страницу / Profile changed. Reload before saving")
     if profile is None:
         profile = PublicProfile(user_id=user.id, slug=payload.slug)
+    profile_design.apply_design(profile, payload.appearance, payload.looks, payload.avatar_image, payload.cover_image)
+    if payload.card_showcase is not None:
+        apply_showcase(db, user.id, payload.card_showcase)
     profile.slug = payload.slug
     profile.headline = payload.headline.strip()
     profile.bio = payload.bio.strip()
@@ -2295,15 +2320,39 @@ def public_leaderboard_api(
     return build_public_leaderboard(db, scope, limit=limit)
 
 
-@app.get("/api/public/profiles/{slug}")
-def public_profile(slug: str, db: Session = Depends(get_db)) -> dict:
+def _published_profile(db: Session, slug: str, *, artwork: bool = False) -> tuple[PublicProfile, User] | None:
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug) or not 3 <= len(slug) <= 32:
-        raise HTTPException(404, "Public profile not found")
-    row = db.execute(
+        return None
+    query = (
         select(PublicProfile, User)
         .join(User, User.id == PublicProfile.user_id)
         .where(PublicProfile.slug == slug, PublicProfile.is_public.is_(True), User.status == "ACTIVE")
-    ).first()
+    )
+    if artwork:
+        # Fetch the bytes and their publication settings from the same snapshot.
+        query = query.options(undefer(PublicProfile.avatar_data), undefer(PublicProfile.cover_data))
+    return db.execute(query).tuples().first()
+
+
+@app.get("/api/profile/media/{kind}")
+def own_profile_media(kind: Literal["avatar", "cover"], user: User = Depends(require_user),
+                      db: Session = Depends(get_db)) -> Response:
+    profile = db.scalar(select(PublicProfile).where(PublicProfile.user_id == user.id))
+    return profile_design.media(profile, kind, private=True)
+
+
+@app.get("/api/public/profiles/{slug}/media/{kind}")
+def public_profile_media(slug: str, kind: Literal["avatar", "cover"],
+                         db: Session = Depends(get_db)) -> Response:
+    row = _published_profile(db, slug, artwork=True)
+    if not row:
+        raise HTTPException(404, "Image not found")
+    return profile_design.media(row[0], kind, private=False)
+
+
+@app.get("/api/public/profiles/{slug}")
+def public_profile(slug: str, db: Session = Depends(get_db)) -> dict:
+    row = _published_profile(db, slug)
     if not row:
         raise HTTPException(404, "Public profile not found")
     profile, user = row
@@ -5155,20 +5204,30 @@ def social_preview() -> FileResponse:
     return FileResponse(image, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.api_route("/u/{slug}/card.jpg", methods=["GET", "HEAD"], include_in_schema=False)
+def public_profile_card(slug: str, db: Session = Depends(get_db)) -> Response:
+    # Link unfurlers can fetch this image without crawling the disallowed /api tree.
+    row = _published_profile(db, slug, artwork=True)
+    if not row:
+        raise HTTPException(404, "Image not found", headers=profile_design.MEDIA_HEADERS)
+    profile, user = row
+    return profile_design.calling_card(db, profile, user.display_name)
+
+
 @app.api_route("/u/{slug}", methods=["GET", "HEAD"], include_in_schema=False)
 @app.api_route("/u/{slug}/", methods=["GET", "HEAD"], include_in_schema=False)
 def public_profile_document(slug: str, request: Request, db: Session = Depends(get_db)) -> Response:
-    # Match the public API's visibility rules without serializing any account data.
-    valid = re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug) and 3 <= len(slug) <= 32
-    visible = valid and db.scalar(select(PublicProfile.user_id).join(User, User.id == PublicProfile.user_id).where(
-        PublicProfile.slug == slug, PublicProfile.is_public.is_(True), User.status == "ACTIVE"))
+    visible = _published_profile(db, slug)
     headers = {"X-Robots-Tag": "noindex, follow", "Cache-Control": "private, no-store"}
     if not visible:
         return HTMLResponse(seo.render_not_found(settings.app_base_url), status_code=404, headers=headers)
     if request.url.path.endswith("/"):
         return RedirectResponse(f"/u/{slug}", status_code=308, headers=headers)
+    profile, user = visible
     return HTMLResponse(seo.render_document(
-        title="Профиль игрока | Deadlock Contracts", description="Публичное досье игрока Deadlock Contracts.",
+        title=f"{user.display_name} (@{slug}) | Deadlock Contracts",
+        description=profile.headline or "Публичное досье игрока Deadlock Contracts.",
+        image_path=f"/u/{slug}/card.jpg?r={profile.design_revision}",
         body='<main class="public-document"><h1>Профиль игрока</h1><p>Публичное досье загружается…</p></main>',
         language="ru", base=settings.app_base_url, path=f"/u/{slug}", index=False), headers=headers)
 
