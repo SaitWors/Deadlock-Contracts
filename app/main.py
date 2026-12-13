@@ -388,6 +388,9 @@ class CompanionLinkApprovalRequest(StrictModel):
     challenge: str = Field(pattern=r"^[0-9]{10}\.[0-9a-f]{64}\.[0-9a-f]{64}$")
 
 
+MAX_MATCH_ID = 2**63 - 1
+
+
 class CompanionAttemptStartRequest(StrictModel):
     session_id: str = Field(
         min_length=8,
@@ -402,7 +405,7 @@ class CompanionAttemptStartRequest(StrictModel):
     ]
     # Overwolf emits match_start independently from the match_id info update,
     # therefore an exact Match ID is allowed to arrive on an idempotent retry.
-    match_id: int | None = Field(default=None, ge=1)
+    match_id: int | None = Field(default=None, ge=1, le=MAX_MATCH_ID)
     version: str | None = Field(default=None, max_length=32)
 
 
@@ -429,7 +432,7 @@ class CompanionMatchFinalizeRequest(StrictModel):
         pattern=r"^[A-Za-z0-9_-]+$",
     )
     steam_id64: int = Field(ge=1)
-    match_id: int = Field(ge=1)
+    match_id: int = Field(ge=1, le=MAX_MATCH_ID)
     terminal_signal: Literal["match_end"]
     match_clock_s: int = Field(
         ge=1,
@@ -465,7 +468,7 @@ class CompanionHeartbeatRequest(StrictModel):
     steam_id64: int | None = None
     phase: str | None = Field(default=None, max_length=64)
     game_mode: dict[str, Any] | str | None = None
-    match_id: int | None = Field(default=None, ge=1)
+    match_id: int | None = Field(default=None, ge=1, le=MAX_MATCH_ID)
     gep_version: str | None = Field(default=None, max_length=64)
     version: str | None = Field(default=None, max_length=32)
     live_stats: CompanionLiveStats | None = None
@@ -487,7 +490,7 @@ class CompanionHeartbeatRequest(StrictModel):
     # cached/getInfo winner label stays diagnostic-only because it can belong
     # to the previous match.
     match_outcome_event_at: str | None = Field(default=None, max_length=64)
-    match_outcome_event_match_id: int | None = Field(default=None, ge=1)
+    match_outcome_event_match_id: int | None = Field(default=None, ge=1, le=MAX_MATCH_ID)
     event_type: Literal["heartbeat", "game_started", "game_stopped", "match_started", "match_ended", "phase_changed"] = "heartbeat"
 
 
@@ -1997,7 +2000,7 @@ def desktop_match_recover(
     match_id: int, request: Request, response: Response, db: Session = Depends(get_db),
 ) -> dict:
     _, owner = _desktop_context(request, db)
-    if not 0 < match_id <= 9_223_372_036_854_775_807:
+    if not 0 < match_id <= MAX_MATCH_ID:
         raise HTTPException(422, "Invalid Match ID")
     response.headers["Cache-Control"] = "private, no-store"
     return {

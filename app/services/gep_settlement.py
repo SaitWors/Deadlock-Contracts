@@ -26,6 +26,7 @@ from .companion import (
     LIVE_STAT_LIMITS,
     companion_version_supported,
     hash_secret,
+    lock_companion_context,
     sanitize_live_stats,
 )
 from .jobs import enqueue_job
@@ -487,49 +488,7 @@ def start_gep_attempt_lease(
 
     now = utcnow()
 
-    db_user = db.scalar(
-        select(User)
-        .where(
-            User.id == user.id
-        )
-        .with_for_update()
-    )
-
-    if not db_user:
-        raise HTTPException(
-            401,
-            "Пользователь Companion "
-            "не найден",
-        )
-
-    if str(
-        db_user.status or ""
-    ).upper() != "ACTIVE":
-        raise HTTPException(
-            403,
-            "Аккаунт недоступен",
-        )
-
-    db_device = db.scalar(
-        select(CompanionDevice)
-        .where(
-            CompanionDevice.id
-            == device.id,
-            CompanionDevice.user_id
-            == db_user.id,
-        )
-        .with_for_update()
-    )
-
-    if (
-        not db_device
-        or db_device.revoked_at
-        is not None
-    ):
-        raise HTTPException(
-            401,
-            "Companion отключён",
-        )
+    db_user, db_device = lock_companion_context(db, device, user)
 
     identity_ok = bool(
         db_user.steam_id64 is not None
@@ -1076,21 +1035,7 @@ def finalize_gep_match(
 
     now = utcnow()
 
-    db_user = db.scalar(
-        select(User)
-        .where(
-            User.id == user.id
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-
-    if not db_user:
-        raise HTTPException(
-            401,
-            "Пользователь Companion "
-            "не найден",
-        )
+    db_user, db_device = lock_companion_context(db, device, user)
 
     if (
         db_user.steam_id64 is None
@@ -1101,28 +1046,6 @@ def finalize_gep_match(
             409,
             "Steam identity финального "
             "GEP payload не совпадает",
-        )
-
-    db_device = db.scalar(
-        select(CompanionDevice)
-        .where(
-            CompanionDevice.id
-            == device.id,
-            CompanionDevice.user_id
-            == db_user.id,
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-
-    if (
-        not db_device
-        or db_device.revoked_at
-        is not None
-    ):
-        raise HTTPException(
-            401,
-            "Companion отключён",
         )
 
     lease = db.scalar(
@@ -1351,6 +1274,8 @@ def finalize_gep_match(
             ),
             max_attempts=30,
             commit=False,
+            # A replay can restore a missing job, but must not reset its budget.
+            restart_failed=False,
         )
 
         db.commit()

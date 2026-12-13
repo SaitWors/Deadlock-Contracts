@@ -93,7 +93,8 @@ def _trusted_match_source(match: Match | None) -> str | None:
     if match.provider == "deadlock_api" and match.integrity_status == "SERVER_VERIFIED":
         return "DEADLOCK_API"
     if (
-        match.settlement_source == GEP_SETTLEMENT_SOURCE
+        settings.client_match_settlement_enabled
+        and match.settlement_source == GEP_SETTLEMENT_SOURCE
         and match.integrity_status == GEP_INTEGRITY_CLIENT_ATTESTED
     ):
         return "OVERWOLF_GEP"
@@ -181,7 +182,9 @@ def recover_tracked_match(
             CompanionMatchEvidence.server_finalized_at.is_not(None),
         )
     )
-    origin = db.get(CompanionDevice, receipt.device_id)
+    origin = db.get(
+        CompanionDevice, receipt.device_id, with_for_update=True, populate_existing=True
+    )
     if gep_already_accepted or not _recoverable_receipt(
         receipt, origin, owner, match, job, now
     ):
@@ -330,7 +333,9 @@ def _contract_facts(
     return by_match
 
 
-def _contract_result(facts: dict[str, Any]) -> dict[str, int] | None:
+def _contract_result(
+    facts: dict[str, Any], *, trusted: bool
+) -> dict[str, int] | None:
     if not facts:
         return None
     statuses = [status for status, _ in facts["statuses"].values()]
@@ -339,11 +344,16 @@ def _contract_result(facts: dict[str, Any]) -> dict[str, int] | None:
         for assignment, (status, _) in facts["statuses"].items()
         if status in ("UNVERIFIABLE", "REVIEW_REQUIRED")
     }
+    under_review = len(reviewed | facts["review_options"])
+    pending = max(len(facts["pending_options"]), int(facts["captured"]))
+    # Historical evaluations can outlive a change of trusted match provider.
+    if not trusted and not (under_review or pending):
+        return None
     return {
-        "completed": statuses.count("COMPLETED"),
-        "failed": statuses.count("FAILED"),
-        "under_review": len(reviewed | facts["review_options"]),
-        "pending": max(len(facts["pending_options"]), int(facts["captured"])),
+        "completed": statuses.count("COMPLETED") if trusted else 0,
+        "failed": statuses.count("FAILED") if trusted else 0,
+        "under_review": under_review,
+        "pending": pending,
     }
 
 
@@ -412,10 +422,14 @@ def _status(
     if gep_evidence:
         if gep_job and gep_job.status == "FAILED":
             return "FAILED", "SETTLEMENT_ATTEMPTS_EXHAUSTED", None
+        if not gep_job or gep_job.status == "DONE":
+            return "RECORDED", "NO_VERIFIABLE_DATA", None
         return (
             "PROCESSING",
-            "VERIFYING_CONTRACTS",
-            gep_job.run_after if gep_job and gep_job.status == "PENDING" else None,
+            "WAITING_FOR_PROVIDER"
+            if settings.provider == "deadlock_api"
+            else "VERIFYING_CONTRACTS",
+            gep_job.run_after if gep_job.status == "PENDING" else None,
         )
     if match is not None and match.game_match_mode not in GAME_MODES and match.is_final:
         return "FAILED", "UNSUPPORTED_MODE", None
@@ -492,9 +506,13 @@ def recent_tracked_matches(
     origins = {
         device.id: device
         for device in db.scalars(
-            select(CompanionDevice).where(
-                CompanionDevice.user_id == owner.id, CompanionDevice.id.in_(origin_ids)
+            select(CompanionDevice)
+            .where(
+                CompanionDevice.user_id == owner.id,
+                CompanionDevice.id.in_(origin_ids),
+                CompanionDevice.revoked_at.is_(None),
             )
+            .execution_options(populate_existing=True)
         )
     }
     matches = {
@@ -603,6 +621,7 @@ def recent_tracked_matches(
         if matches
         else {}
     )
+    cutoff = now - timedelta(days=settings.companion_event_retention_days)
     rows = []
     for match_id in external_ids:
         match, participant = matches.get(match_id, (None, None))
@@ -627,15 +646,27 @@ def recent_tracked_matches(
         )
         gep_job = gep_jobs.get(match_id)
         facts = contracts.get(match.id, {}) if match is not None else {}
-        result = _contract_result(facts)
+        result = _contract_result(facts, trusted=source is not None)
         mode = (match.game_match_mode if match else None) or (
             details.game_match_mode if details else None
         )
         if gep_evidence and not mode:
             mode = gep_evidence.game_match_mode
+        # Preserve the first acceptance time, but match the recovery endpoint's
+        # choice of the earliest retained terminal receipt from an active device.
+        recovery_receipt = next(
+            (
+                event
+                for event in match_receipts
+                if event.device_id in origins
+                and aware(event.created_at) >= cutoff
+                and _terminal_receipt(event)
+            ),
+            None,
+        )
         can_recover = not gep_evidence and _recoverable_receipt(
-            terminal,
-            origins.get(terminal.device_id) if terminal else None,
+            recovery_receipt,
+            origins.get(recovery_receipt.device_id) if recovery_receipt else None,
             owner,
             match,
             job,

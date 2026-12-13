@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.config import settings
 from app.models import BoardMatchCandidate, CompanionAttemptLease, Job, Match, RewardLedgerEntry
@@ -16,6 +16,7 @@ from app.services.gep_settlement import (
     start_gep_attempt_lease,
 )
 from app.services.jobs import enqueue_job
+from app.services.match_tracker import recent_tracked_matches
 from app.services.providers import DeadlockApiProvider, HistoryResult
 from app.worker import (
     CompanionMatchNotReady,
@@ -110,6 +111,30 @@ def test_provider_signing_and_reconciler_ignore_offline_device_and_gep_flags(use
         assert not _gep_managed_direct_settlement(device, user)
 
 
+def test_reconciler_reopens_active_discovery_without_loading_historical_jobs(use_provider):
+    use_provider()
+    with fresh_db() as db:
+        user, _ = create_identity(db)
+        board, _ = sign(db, user)
+        discovery = db.scalars(select(Job).where(Job.board_id == board.id)).one()
+        discovery.status = "FAILED"
+        discovery_id = discovery.id
+        db.add(Job(type="discover_match", status="DONE", idempotency_key="orphaned-discovery"))
+        db.commit()
+        db.expunge_all()
+
+        loaded = []
+
+        @event.listens_for(db, "loaded_as_persistent")
+        def capture_loaded_jobs(session, item):
+            if isinstance(item, Job):
+                loaded.append(item.id)
+
+        assert reconcile_active_contracts(db)["reopened_jobs"] == 1
+        assert loaded == [discovery_id]
+        assert db.get(Job, discovery_id).status == "PENDING"
+
+
 def test_provider_mode_accepts_independent_finality_instead_of_client_attestation(use_provider):
     use_provider()
     with rollout():
@@ -174,6 +199,9 @@ def test_legacy_gep_job_waits_for_provider_confirmation(monkeypatch, use_provide
         job = db.scalar(select(Job).where(Job.type == "settle_gep_match"))
         use_provider()
         use_history(monkeypatch, [])
+        tracked, = recent_tracked_matches(db, user, datetime.now(timezone.utc))["items"]
+        assert tracked["diagnostics"]["status_code"] == "WAITING_FOR_PROVIDER"
+        assert tracked["outcome"] is None
         with pytest.raises(CompanionMatchNotReady):
             handle_settle_gep_match(db, job)
         assert board.attempts_used == 0
@@ -187,6 +215,41 @@ def test_legacy_gep_job_waits_for_provider_confirmation(monkeypatch, use_provide
         assert board.attempts_used == 1
         match = db.scalar(select(Match).where(Match.external_match_id == match_id))
         assert match.provider == "deadlock_api"
+
+
+def test_tracker_never_displays_legacy_client_win_as_a_provider_result(use_provider):
+    with fresh_db() as db, rollout():
+        user, device = create_identity(db)
+        _, option = create_board(db, user)
+        start_and_finalize(db, user, device, session_id="tracker-legacy-gep", match_id=900_770_013)
+        job = db.scalar(select(Job).where(Job.type == "settle_gep_match"))
+        handle_settle_gep_match(db, job)
+        job.status = "DONE"
+        evaluator = db.scalar(select(Job).where(Job.type == "evaluate_match"))
+        handle_evaluate(db, evaluator)
+        evaluator.status = "DONE"
+        db.commit()
+        assert dispatch_outbox(db)
+        tracked, = recent_tracked_matches(db, user, datetime.now(timezone.utc))["items"]
+        assert tracked["outcome"] == "WIN"
+        assert tracked["contract_result"]["completed"] == 1
+        assert tracked["xp"] == 55
+
+        use_provider()
+        tracked, = recent_tracked_matches(db, user, datetime.now(timezone.utc))["items"]
+        assert tracked["diagnostics"]["status_code"] == "NO_VERIFIABLE_DATA"
+        assert tracked["outcome"] is None
+        assert tracked["xp"] is None
+        assert tracked["contract_result"] is None
+
+        # A reopened assignment is still actionable, even when its old
+        # evaluation can no longer be shown as a completed contract.
+        for state, counter in (("REVIEW_REQUIRED", "under_review"), ("VERIFYING", "pending")):
+            option.status = state
+            db.commit()
+            tracked, = recent_tracked_matches(db, user, datetime.now(timezone.utc))["items"]
+            assert tracked["contract_result"][counter] == 1
+            assert tracked["contract_result"]["completed"] == 0
 
 
 def test_history_rate_limit_reaches_discovery_scheduler(monkeypatch, use_provider):
@@ -234,7 +297,7 @@ def test_postgresql_concurrent_first_record_keeps_both_participants():
     from threading import Barrier
     from uuid import uuid4
 
-    from sqlalchemy import create_engine, event
+    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
     from sqlalchemy.schema import CreateSchema, DropSchema
 

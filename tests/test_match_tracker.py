@@ -287,6 +287,70 @@ def test_recovery_requires_accepted_owner_proof_and_preserves_a_single_resolver(
     assert exhausted["retry_at"] is None
 
 
+def test_tracker_recovery_uses_valid_receipt_after_device_change(client):
+    owner_id, steam_id, headers = paired(client, 1905006)
+    match_id = 990009401
+    with SessionLocal() as db:
+        owner = db.get(User, owner_id)
+        old_device = CompanionDevice(
+            user_id=owner_id,
+            device_id="tracker-old-device",
+            token_hash=uuid4().hex,
+            version="0.5.2-alpha.22",
+        )
+        db.add(old_device)
+        db.commit()
+        record_snapshot(
+            db,
+            old_device,
+            owner,
+            game_running=True,
+            steam_id64=steam_id,
+            phase="PostGame",
+            game_mode_raw="Standard",
+            match_id=match_id,
+            gep_version=None,
+            version=old_device.version,
+            session_ended_at=datetime.now(timezone.utc).isoformat(),
+            session_end_reason=" Phase_PostGame ",
+            match_clock_s=240,
+        )
+        old_device.revoked_at = datetime.now(timezone.utc)
+        resolver = select(Job).where(
+            Job.idempotency_key == match_resolver_key(owner_id, match_id)
+        )
+        db.delete(db.scalars(resolver).one())
+        db.commit()
+        old_id = old_device.id
+
+    route = f"/api/desktop/v1/matches/{match_id}/recover"
+    original = tracker(client, headers)[str(match_id)]
+    assert original["accepted_at"]
+    assert original["can_recover"] is False
+    assert client.post(route, headers=headers).status_code == 404
+
+    heartbeat(client, headers, steam_id, match_id, "match_ended")
+    with SessionLocal() as db:
+        db.delete(db.scalars(resolver).one())
+        db.commit()
+
+    current = tracker(client, headers)[str(match_id)]
+    assert current["accepted_at"] == original["accepted_at"]
+    assert current["can_recover"] is True
+    assert client.post(route, headers=headers).json()["queued"] is True
+    with SessionLocal() as db:
+        assert db.scalars(resolver).one().payload["device_id"] != old_id
+
+
+def test_heartbeat_match_id_must_fit_storage(client):
+    _, steam_id, headers = paired(client, 1905007)
+    payload = {"steam_id64": str(steam_id), "match_id": str(2**63)}
+    response = client.post("/api/companion/heartbeat", headers=headers, json=payload)
+    assert response.status_code == 422
+    heartbeat(client, headers, steam_id, 2**63 - 1, "match_started")
+    assert str(2**63 - 1) in tracker(client, headers)
+
+
 def test_pending_gep_finalization_has_no_provider_wait_or_reward(client):
     owner_id, steam_id, headers = paired(client, 1905004)
     match_id = 990009301

@@ -702,11 +702,11 @@ def _validated_client_timestamp(
         return None
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
+        if parsed.tzinfo is None:
+            return None
+        parsed = parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        return None
-    parsed = parsed.astimezone(timezone.utc)
     retention = timedelta(days=max(1, settings.companion_event_retention_days))
     if parsed > now + timedelta(minutes=5) or parsed < now - retention:
         return None
@@ -871,6 +871,37 @@ def terminal_snapshot(
     )
 
 
+def lock_companion_context(
+    db: Session, device: CompanionDevice, user: User
+) -> tuple[User, CompanionDevice]:
+    # Authentication precedes these locks. Refresh cached rows and recheck the
+    # original credential in case another request revoked or re-paired it.
+    owner = db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if not owner:
+        raise HTTPException(401, "Пользователь Companion не найден")
+    if str(owner.status or "").upper() != "ACTIVE":
+        raise HTTPException(403, "Аккаунт недоступен")
+    current = db.scalar(
+        select(CompanionDevice)
+        .where(
+            CompanionDevice.id == device.id,
+            CompanionDevice.user_id == owner.id,
+            CompanionDevice.token_hash == device.token_hash,
+            CompanionDevice.revoked_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if not current:
+        raise HTTPException(401, "Companion отключён")
+    return owner, current
+
+
 def record_snapshot(
     db: Session,
     device: CompanionDevice,
@@ -902,19 +933,7 @@ def record_snapshot(
     now = utcnow()
     # Serialize all of a user's devices before the cross-device evidence
     # upsert. Locking only the device leaves a race on (user, match_id).
-    db_user = db.scalar(
-        select(User).where(User.id == user.id).with_for_update()
-    )
-    if not db_user:
-        raise HTTPException(401, "Пользователь Companion не найден")
-    user = db_user
-    db_device = db.scalar(
-        select(CompanionDevice)
-        .where(CompanionDevice.id == device.id)
-        .with_for_update()
-    )
-    if not db_device or db_device.revoked_at is not None:
-        raise HTTPException(401, "Companion отключён")
+    user, db_device = lock_companion_context(db, device, user)
 
     if client_event_id:
         existing_event = db.scalar(
@@ -940,6 +959,9 @@ def record_snapshot(
     }
     session_started_at = validated_client_times["session_started_at"]
     session_ended_at = validated_client_times["session_ended_at"]
+    # Persist the same terminal marker that the resolver accepts so the
+    # tracker and recovery queries can find it through exact JSON predicates.
+    session_end_reason = (session_end_reason or "").strip().lower() or None
     match_clock_observed_at = validated_client_times["match_clock_observed_at"]
     match_outcome_event_at = validated_client_times["match_outcome_event_at"]
     if session_started_at and session_ended_at:
