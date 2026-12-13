@@ -508,7 +508,7 @@ export default function PersonalProgress({
       <header className="progress-heading">
         <div>
           <p className="progress-eyebrow">{copy.eyebrow}</p>
-          <h2 id={`${id}-heading`}>{copy.title}</h2>
+          <h1 id={`${id}-heading`}>{copy.title}</h1>
           <p>{copy.intro}</p>
         </div>
         <div className="progress-heading-actions">

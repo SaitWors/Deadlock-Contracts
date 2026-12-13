@@ -14,7 +14,7 @@
 html[data-theme] .ns-private .dc-command-hero.dc-v3-hero.progress-home-dossier { grid-template-columns: minmax(0, 1fr) minmax(120px, 280px); }
 .progress-home-dossier .ns-personal-file { grid-column: 1; grid-row: 1; margin: 24px; }
 html[data-theme] .ns-private .progress-home-dossier .dc-curator-stage { grid-column: 2; grid-row: 1; }
-.progress-heading h2 { margin: 4px 0 8px; font: 400 clamp(25px, 3vw, 34px)/1.15 var(--font-poster, "Ruslan Display", serif); }
+.progress-heading h1 { margin: 4px 0 8px; font: 400 clamp(25px, 3vw, 34px)/1.15 var(--font-poster, "Ruslan Display", serif); }
 .progress-heading > div > p:last-child { color: var(--ns-muted); font-size: 15px; }
 .progress-eyebrow { color: var(--ns-accent); text-transform: uppercase; font-size: 12px; letter-spacing: .1em; font-weight: 650; }
 .progress-refresh { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; min-height: 44px; padding: 8px 12px; background: var(--ns-elevated); color: var(--ns-text); border: 1px solid var(--ns-line); border-radius: 12px; font: 500 14px/1.4 var(--font-body); cursor: pointer; }
@@ -111,8 +111,9 @@ html[data-theme] .personal-progress .progress-mode-control .dc-v3-mode-tabs butt
 .personal-progress :focus-visible { outline: 2px solid var(--ns-accent); outline-offset: 4px; }
 @media (max-width: 680px) {
   .personal-progress { padding: 16px; margin-bottom: 24px; }
-  .progress-heading { gap: 8px; }
-  .progress-heading-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 140px; }
+  .progress-heading { gap: 12px; flex-wrap: wrap; }
+  .progress-heading > div:first-child { flex: 1 1 170px; }
+  .progress-heading-actions { flex-wrap: wrap; }
   html[data-theme] .ns-private .dc-command-hero.dc-v3-hero.progress-home-dossier { grid-template-columns: minmax(0, 1fr) 120px; }
   .progress-refresh { padding: 8px; min-width: 44px; justify-content: center; }
   .progress-refresh > span { display: none; }

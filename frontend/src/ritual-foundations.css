@@ -126,7 +126,7 @@
 :root[data-theme] .bureau-header .bureau-profile-trigger { height: var(--ritual-control-height); box-sizing: border-box; font-size: 12px; line-height: 16px; }
 
 /* Compact account controls keep a square avatar instead of shrinking it into desktop padding. */
-@media (max-width: 767px) {
+@media (max-width: 900px) {
   :root[data-theme] .bureau-app.ritual-workspace .bureau-profile-trigger {
     width: var(--ritual-control-height);
     min-width: var(--ritual-control-height);
@@ -140,7 +140,7 @@
     min-width: 32px;
     flex: 0 0 32px;
   }
-  :root[data-theme] .bureau-app.ritual-workspace .bureau-profile-trigger > :is(span:nth-child(2), i) {
+  :root[data-theme] .bureau-app.ritual-workspace .bureau-profile-trigger > :is(span:nth-child(2), svg) {
     display: none;
   }
 }

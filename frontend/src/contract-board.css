@@ -467,6 +467,9 @@ html[data-motion="reduced"] .ns-private .dc-contract-dossier :is(*, .dc-motion-c
 :root .ns-private .dc-contract-dossier {
   --board-dock-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
 }
+:root .ns-private .dc-contract-dossier .dc-motion-reroll > button {
+  width: auto;
+}
 }
 @media (max-width: 760px) {
 :root .ns-private .dc-contract-dossier .dc-motion-head-controls {
@@ -475,16 +478,12 @@ html[data-motion="reduced"] .ns-private .dc-contract-dossier :is(*, .dc-motion-c
   gap: 10px;
 }
 :root .ns-private .dc-contract-dossier .dc-motion-reroll {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  gap: 0 10px;
+  gap: 6px 10px;
   min-width: 0;
   max-width: none;
   width: 100%;
-}
-:root .ns-private .dc-contract-dossier .dc-motion-reroll > button {
-  grid-column: 2;
-  grid-row: 1 / span 2;
 }
 :root .ns-private .dc-contract-dossier .dc-motion-contract-grid {
   grid-template-columns: minmax(0, 1fr) !important;

@@ -1,6 +1,7 @@
-.bureau-account .souls-chip { display:flex; flex:none; font-variant-numeric:tabular-nums; align-items:center; gap:5px; white-space:nowrap; padding-inline:6px; min-width:0; min-height:34px; }
+:root[data-theme] .ritual-workspace .bureau-account .souls-chip { flex:none; font-variant-numeric:tabular-nums; gap:5px; white-space:nowrap; padding-inline:7px; min-width:0; }
 .bureau-account .souls-chip img { height:21px; width:auto; image-rendering:pixelated; }
-@media (max-width: 390px) {
-  .bureau-account .souls-chip { gap:3px; padding-inline:4px; font-size:.72rem; }
+@media (max-width: 420px) {
+  /* The same language controls remain available in the navigation menu. */
+  .ritual-workspace .bureau-account:has(.souls-chip) .dc-language-switch { display:none; }
   .bureau-account .souls-chip img { height:16px; }
 }

@@ -270,6 +270,7 @@ test("the compact overview goal signs exactly one offered option through Dashboa
   const env = runtime({ tab: "home" })
   const root = await mount(env)
   const p = env.doc.querySelector(".foundation-recommendation")
+  assert.ok(p.querySelector("h2"))
   assert.ok(
     p.compareDocumentPosition(env.doc.querySelector(".foundation-profile")) &
       env.w.Node.DOCUMENT_POSITION_PRECEDING,
@@ -296,6 +297,7 @@ test("an alternative opens the existing signing dialog with its exact ID only", 
   const env = runtime()
   const root = await mount(env)
   const p = panel(env.doc)
+  assert.equal(p.querySelector("h1").id, p.getAttribute("aria-labelledby"))
   await env.api.act(async () =>
     findButton(p.querySelector('[data-goal-id="STANDARD-2"]'), "Выбрать цель").click(),
   )
