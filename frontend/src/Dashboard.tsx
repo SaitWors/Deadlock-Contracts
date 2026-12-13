@@ -9,7 +9,8 @@ import ContractRelay from "./ContractRelay"
 import BureauHeader from "./BureauHeader"
 import soulsIcon from "./souls/souls.png"
 import "./souls/souls-chip.css"
-import AccountMenu from "./AccountMenu"
+import AccountMenu, { SignOutButton } from "./AccountMenu"
+import { request as api, type ApiError } from "./community/api"
 import BureauBottomNav from "./BureauBottomNav"
 import BureauOnboarding from "./foundation/BureauOnboarding"
 import {
@@ -28,7 +29,7 @@ import { prioritizeCases } from "./foundation/overview-state"
 import { useFoundationBanner } from "./foundation/banner"
 import { trackFoundationEvent } from "./foundation/analytics"
 import ContractSelectionList from "./ContractSelectionList"
-import ModeSelector from "./ModeSelector"
+import ModeSelector, { MATCH_MODES as MODES } from "./ModeSelector"
 import Leaderboard from "./community/Leaderboard"
 import Achievements from "./community/Achievements"
 import Bureaus from "./community/Bureaus"
@@ -50,7 +51,6 @@ import CompletionButton, {
 import type { GoalRecommendation } from "./progress/types"
 import {
   MCGCredit,
-  apiLanguage,
   conditionText,
   contractDescription,
   contractTitle,
@@ -748,32 +748,22 @@ type Tab =
   | "all-collection"
 type QuestFilter = "ALL" | "COMBAT" | "SUPPORT" | "ECONOMY" | "SURVIVAL"
 
-class ApiError extends Error {
-  status: number
-  constructor(message: string, status: number) {
-    super(message)
-    this.status = status
-  }
-}
-
-async function api<T>(url: string, csrf: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers)
-  headers.set("Accept", "application/json")
-  headers.set("Accept-Language", apiLanguage())
-  if (init.body) headers.set("Content-Type", "application/json")
-  if (!["GET", "HEAD"].includes((init.method || "GET").toUpperCase()))
-    headers.set("X-CSRF-Token", csrf)
-  const response = await fetch(url, {
-    ...init,
-    headers,
-    credentials: "same-origin",
-  })
-  const data = await response.json().catch(() => ({ detail: `HTTP ${response.status}` }))
-  if (!response.ok) throw new ApiError(data.detail || `HTTP ${response.status}`, response.status)
-  return data
-}
-
-const MODES: Mode[] = ["STANDARD", "RANKED", "STREET_BRAWL"]
+const validBoard = (board: Board) =>
+  MODES.includes(board?.game_match_mode) &&
+  Array.isArray(board.options) &&
+  board.options.every(
+    (option) =>
+      option?.id &&
+      Number.isFinite(option.reward_xp) &&
+      [
+        option.rarity,
+        option.difficulty,
+        option.category,
+        option.status,
+        option.title,
+        option.description,
+      ].every((value) => typeof value === "string"),
+  )
 
 function localizedContractTitle(
   item: { title: string; title_i18n?: Partial<Record<"ru" | "en", string>> },
@@ -822,18 +812,6 @@ const MODE_META: Record<
     bonus: "XP ×0.78",
   },
 }
-const DIFFICULTY_LABEL: Record<string, string> = {
-  LIGHT: "LIGHT",
-  FOCUSED: "FOCUSED",
-  HARD: "HARD",
-  EXTREME: "EXTREME",
-}
-const RARITY_LABEL: Record<string, string> = {
-  COMMON: "COMMON",
-  UNCOMMON: "UNCOMMON",
-  RARE: "RARE",
-  EPIC: "EPIC",
-}
 const STATUS_LABELS: Record<string, string> = {
   OFFERED: "ДОСКА ОТКРЫТА",
   LOCKED: "ОЖИДАЕТ МАТЧ",
@@ -862,7 +840,6 @@ const number = (value: number, language: Language = "ru") =>
   new Intl.NumberFormat(language === "ru" ? "ru-RU" : "en-US", {
     maximumFractionDigits: Number.isInteger(value) ? 0 : 1,
   }).format(value)
-const operatorSymbol = (value?: string) => (value === "lte" ? "≤" : value === "eq" ? "=" : "≥")
 const targetLabel = (option: Option, language: Language = "ru") => {
   if ((option.conditions?.length || 0) > 1)
     return `${option.conditions!.length} ${language === "ru" ? "условия" : "conditions"}`
@@ -874,20 +851,6 @@ const targetLabel = (option: Option, language: Language = "ru") => {
     },
     language,
   )
-}
-const expiryLabel = (value?: string, now = Date.now(), language: Language = "ru") => {
-  if (!value) return t(language, "ОБНОВЛЕНИЕ УТОЧНЯЕТСЯ")
-  const diff = new Date(value).getTime() - now
-  if (diff <= 0) return t(language, "ДОСКА ОБНОВЛЯЕТСЯ")
-  const mins = Math.ceil(diff / 60000)
-  const h = Math.floor(mins / 60)
-  const m = mins % 60
-  const prefix = t(language, "ОБНОВЛЕНИЕ ЧЕРЕЗ")
-  return h
-    ? `${prefix} ${h}${
-        language === "ru" ? "Ч" : "H"
-      } ${String(m).padStart(2, "0")}${language === "ru" ? "М" : "M"}`
-    : `${prefix} ${m}${language === "ru" ? "М" : "M"}`
 }
 const countdownHms = (value?: string | null, now = Date.now()) => {
   if (!value) return "—"
@@ -1051,6 +1014,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
   const [csrf] = useState(initialSession.csrf_token)
   const tabFromLocation = (): Tab => {
     const hash = window.location.hash.slice(1).split("/")[0]
+    if (hash === "admin" && !user.is_staff) return "home"
     if (hash === "leaderboards") return "leaderboard"
     if (["archive", "studio", "wallet", "cipher", "catalog", "catalogue"].includes(hash))
       return "collection"
@@ -1075,7 +1039,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
       ].includes(hash)
     )
       return hash as Tab
-    return window.location.pathname.startsWith("/admin/") ? "admin" : "home"
+    return user.is_staff && window.location.pathname.startsWith("/admin/") ? "admin" : "home"
   }
   const [tab, setTabState] = useState<Tab>(tabFromLocation)
   const [companionLink, setCompanionLink] = useState(
@@ -1148,7 +1112,8 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
   const [boardsLoading, setBoardsLoading] = useState(true)
   const [boardsError, setBoardsError] = useState(false)
   const [historyCases, setHistoryCases] = useState<HistoryCase[]>([])
-  const [historyTotal, setHistoryTotal] = useState(0)
+  const [historyTotal, setHistoryTotal] = useState<number | null>(null)
+  const [historyError, setHistoryError] = useState(false)
   const [seenResults, setSeenResults] = useState<string[]>(() => {
     try {
       const saved: unknown = JSON.parse(
@@ -1164,6 +1129,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
   const [progression, setProgression] = useState<Progression | null>(null)
   const [progressionError, setProgressionError] = useState(false)
   const [refreshingSteam, setRefreshingSteam] = useState(false)
+  const [deletion, setDeletion] = useState<"idle" | "pending" | "error">("idle")
   const [progressRevision, setProgressRevision] = useState(0)
   const [reviews, setReviews] = useState<ReviewMine[]>([])
   const [selected, setSelected] = useState<Record<Mode, Set<string>>>({
@@ -1180,6 +1146,9 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
   const [companion, setCompanion] = useState<CompanionDeviceStatus | null>(null)
   const [companionDevices, setCompanionDevices] = useState<CompanionAccountDevice[]>([])
   const [pairing, setPairing] = useState<CompanionPairing | null>(null)
+  const [pairingPending, setPairingPending] = useState(false)
+  const [companionError, setCompanionError] = useState(false)
+  const companionRequest = useRef(0)
   const boardsRequest = useRef(0)
   const historyRequest = useRef(0)
   const historyPages = useRef(1)
@@ -1231,10 +1200,6 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     const timer = window.setTimeout(daily.retry, delay)
     return () => window.clearTimeout(timer)
   }, [daily.data?.next_reset_at, daily.retry])
-  const history = useMemo(
-    () => historyCases.flatMap((historyCase) => historyCase.items),
-    [historyCases],
-  )
   useEffect(() => {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
     if (user.locale === language && user.timezone === timezone) return
@@ -1250,8 +1215,14 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     const request = ++boardsRequest.current
     setBoardsLoading(true)
     try {
-      const data = await api<BoardsPayload>("/api/boards/today", csrf)
+      const data = await api<BoardsPayload>("/api/boards/today", csrf, {
+        signal: AbortSignal.timeout(15000),
+      })
       if (request !== boardsRequest.current) return
+      if (!data?.refresh || !Array.isArray(data.boards) || !data.boards.every(validBoard)) {
+        setBoardsError(true)
+        return
+      }
       setBoardsPayload(data)
       setBoardsError(false)
       setSelected((previous) => {
@@ -1281,19 +1252,27 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
   const loadHistory = useCallback(async () => {
     if (historyMorePending.current) return
     const request = ++historyRequest.current
-    const pages = await Promise.all(
-      Array.from({ length: historyPages.current }, (_, page) =>
-        api<{ cases: HistoryCase[]; total: number }>(
-          `/api/history?limit=100&offset=${page * 100}`,
-          csrf,
+    try {
+      const pages = await Promise.all(
+        Array.from({ length: historyPages.current }, (_, page) =>
+          api<{ cases: HistoryCase[]; total: number }>(
+            `/api/history?limit=100&offset=${page * 100}`,
+            csrf,
+            { signal: AbortSignal.timeout(15000) },
+          ),
         ),
-      ),
-    )
-    if (request !== historyRequest.current) return
-    setHistoryCases([
-      ...new Map(pages.flatMap((page) => page.cases).map((item) => [item.board_id, item])).values(),
-    ])
-    setHistoryTotal(pages[0].total)
+      )
+      if (request !== historyRequest.current) return
+      setHistoryCases([
+        ...new Map(
+          pages.flatMap((page) => page.cases).map((item) => [item.board_id, item]),
+        ).values(),
+      ])
+      setHistoryTotal(pages[0].total)
+      setHistoryError(false)
+    } catch {
+      if (request === historyRequest.current) setHistoryError(true)
+    }
   }, [csrf])
   const loadMoreHistory = useCallback(async () => {
     if (historyMorePending.current) return
@@ -1303,6 +1282,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
       const data = await api<{ cases: HistoryCase[]; total: number }>(
         `/api/history?limit=100&offset=${historyCases.length}`,
         csrf,
+        { signal: AbortSignal.timeout(15000) },
       )
       if (request !== historyRequest.current) return
       historyPages.current = Math.max(
@@ -1335,9 +1315,22 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     [csrf],
   )
   const loadCompanion = useCallback(async () => {
-    const status = await api<CompanionStatus>("/api/companion/status", csrf)
-    setCompanion(status.device)
-    setCompanionDevices(status.devices.filter((device) => !device.revoked_at))
+    const request = ++companionRequest.current
+    try {
+      const status = await api<CompanionStatus>("/api/companion/status", csrf, {
+        signal: AbortSignal.timeout(12000),
+      })
+      if (request !== companionRequest.current) return
+      setCompanionDevices(status.devices.filter((device) => !device.revoked_at))
+      setCompanion(status.device)
+      setCompanionError(false)
+    } catch {
+      if (request === companionRequest.current) {
+        setCompanion(null)
+        setCompanionDevices([])
+        setCompanionError(true)
+      }
+    }
   }, [csrf])
   const reloadAll = useCallback(async () => {
     try {
@@ -1362,12 +1355,6 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     const timer = window.setInterval(() => setClock(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void loadCompanion()
-    }, 15000)
-    return () => clearInterval(timer)
-  }, [loadCompanion])
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === "visible") void reloadAll()
@@ -1496,6 +1483,29 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     })
     return true
   }
+  // Both server mutations return the updated board. Discard in-flight reads
+  // so a delayed GET cannot undo a confirmed lock or restore a spent reroll.
+  const applyBoard = (result: Board, refresh?: BoardsPayload["refresh"]) => {
+    boardsRequest.current++
+    setBoardsLoading(false)
+    setBoardsError(false)
+    setBoardsPayload(
+      (current) =>
+        current && {
+          ...current,
+          refresh: refresh ?? current.refresh,
+          boards: current.boards.map((item) =>
+            item.game_match_mode === result.game_match_mode ? result : item,
+          ),
+        },
+    )
+    setSelected((current) => ({
+      ...current,
+      [result.game_match_mode]: new Set(
+        result.options.filter((option) => option.selected).map((option) => option.id),
+      ),
+    }))
+  }
   const lock = async () => {
     if (!signing) throw new Error("No signing selection")
     const { selection } = signing
@@ -1515,26 +1525,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
           body: JSON.stringify({ option_ids: selection.optionIds, mode: selection.mode }),
         }),
     )
-    boardsRequest.current++
-    setBoardsLoading(false)
-    setBoardsError(false)
-    // Update directly from the authoritative response. A failed background refresh
-    // must never turn a successful signature into a failed one.
-    setBoardsPayload(
-      (current) =>
-        current && {
-          ...current,
-          boards: current.boards.map((item) =>
-            item.game_match_mode === result.game_match_mode ? result : item,
-          ),
-        },
-    )
-    setSelected((current) => ({
-      ...current,
-      [result.game_match_mode]: new Set(
-        result.options.filter((option) => option.selected).map((option) => option.id),
-      ),
-    }))
+    applyBoard(result)
     return result
   }
   const reroll = async () => {
@@ -1550,13 +1541,22 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     setBusy(true)
     setError("")
     try {
-      await api(`/api/boards/${mode}/reroll`, csrf, { method: "POST" })
-      setSelected((previous) => ({ ...previous, [mode]: new Set() }))
+      const result = await api<{ board: Board; refresh: BoardsPayload["refresh"] }>(
+        `/api/boards/${mode}/reroll`,
+        csrf,
+        { method: "POST", signal: AbortSignal.timeout(15000) },
+      )
+      if (!result?.refresh || result.board?.game_match_mode !== mode || !validBoard(result.board)) {
+        setError(language === "ru" ? "Не удалось обновить доску." : "Board refresh failed.")
+        return
+      }
+      applyBoard(result.board, result.refresh)
       setNotice(t(language, "Доска пересобрана. Бесплатная пересборка на сегодня использована."))
-      await reloadAll()
     } catch (reason) {
       setError((reason as Error).message)
     } finally {
+      // Reconcile ambiguous responses without spending a second reroll.
+      await loadBoards()
       setBusy(false)
     }
   }
@@ -1577,14 +1577,19 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
   }
 
   const startCompanionPairing = async () => {
+    setPairingPending(true)
+    setPairing(null)
     try {
       const data = await api<CompanionPairing>("/api/companion/pairing/start", csrf, {
         method: "POST",
+        signal: AbortSignal.timeout(15000),
       })
       setPairing(data)
       setNotice(t(language, "Код привязки создан. Введите его в Компаньоне Deadlock Contracts."))
     } catch (reason) {
       setError((reason as Error).message)
+    } finally {
+      setPairingPending(false)
     }
   }
   const revokeCompanion = async () => {
@@ -1616,16 +1621,6 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
     }
   }
 
-  const historyStats = useMemo(
-    () => ({
-      completed: history.filter((item) => item.status === "COMPLETED").length,
-      failed: history.filter((item) => item.status === "FAILED").length,
-      earned: history
-        .filter((item) => item.status === "COMPLETED")
-        .reduce((sum, item) => sum + Number(item.reward_granted_xp || 0), 0),
-    }),
-    [history],
-  )
   const caseGroups = useMemo(() => {
     return historyCases
       .filter((historyCase) => historyMode === "ALL" || historyCase.game_match_mode === historyMode)
@@ -1644,6 +1639,19 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
         date: historyCase.settled_at || historyCase.locked_at,
       }))
   }, [historyCases, historyMode])
+  const historyStats = useMemo(() => {
+    const stats = { completed: 0, failed: 0, earned: 0 }
+    for (const group of caseGroups) {
+      for (const item of group.items) {
+        if (item.status === "FAILED") stats.failed++
+        if (item.status === "COMPLETED") {
+          stats.completed++
+          stats.earned += Number(item.reward_granted_xp || 0)
+        }
+      }
+    }
+    return stats
+  }, [caseGroups])
 
   const shownName = safeName(user.display_name, language)
   const level = progression?.level || 1
@@ -1797,16 +1805,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
             !["profile", "active", "history", "achievements", "help", "progress"].includes(id),
         )}
         onNavigate={(id) => setTab(id as Tab)}
-        mobileActions={
-          <button
-            type="button"
-            onClick={() =>
-              api("/api/auth/logout", csrf, { method: "POST" }).finally(() => location.assign("/"))
-            }
-          >
-            {t(language, "Выйти из аккаунта")}
-          </button>
-        }
+        mobileActions={<SignOutButton csrf={csrf} label={t(language, "Выйти из аккаунта")} />}
         actions={
           <>
             {overview.data?.souls && (
@@ -2221,8 +2220,8 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                             {localizedContractDescription(option, mode, language)}
                           </span>
                           <span className="dc-motion-card-details">
-                            <span>{DIFFICULTY_LABEL[option.difficulty] || option.difficulty}</span>
-                            <span>{RARITY_LABEL[option.rarity] || option.rarity}</span>
+                            <span>{option.difficulty}</span>
+                            <span>{option.rarity}</span>
                             {(option.conditions?.length || 0) > 1 && (
                               <span>
                                 {option.conditions!.length}{" "}
@@ -2480,6 +2479,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                           type="button"
                           onClick={() => {
                             setMode(activeBoard.game_match_mode)
+                            setFilter("ALL")
                             setTab("quests")
                           }}
                         >
@@ -2489,6 +2489,8 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                     )
                   })}
                 </section>
+              ) : boardsError ? null : !boardsPayload ? (
+                <p role="status">{t(language, "ЗАГРУЗКА")}</p>
               ) : (
                 <section className="dc-active-empty">
                   <img src="/static/brand/favicon.ico" alt="" />
@@ -2521,21 +2523,34 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                     )}
                   </p>
                 </div>
-                <div className="dc-history-summary">
-                  <span>
-                    <b>{historyStats.completed}</b> {language === "ru" ? "выполнено" : "completed"}
-                  </span>
-                  <span>
-                    <b>{historyStats.failed}</b> {language === "ru" ? "не выполнено" : "failed"}
-                  </span>
-                  <span>
-                    <b>{historyStats.earned}</b> {language === "ru" ? "XP получено" : "XP earned"}
-                  </span>
-                </div>
+                {historyTotal !== null && (
+                  <div className="dc-history-summary">
+                    <span>
+                      <b>{historyStats.completed}</b>{" "}
+                      {language === "ru" ? "выполнено" : "completed"}
+                    </span>
+                    <span>
+                      <b>{historyStats.failed}</b> {language === "ru" ? "не выполнено" : "failed"}
+                    </span>
+                    <span>
+                      <b>{historyStats.earned}</b> {language === "ru" ? "XP получено" : "XP earned"}
+                    </span>
+                  </div>
+                )}
               </section>
+              {historyError ? (
+                <button type="button" className="dc-error" onClick={() => void loadHistory()}>
+                  {language === "ru"
+                    ? "Не удалось загрузить историю. Повторить"
+                    : "Could not load history. Retry"}
+                </button>
+              ) : (
+                historyTotal === null && <p role="status">{t(language, "ЗАГРУЗКА")}</p>
+              )}
               <div className="dc-v3-history-filter">
                 <button
                   className={historyMode === "ALL" ? "active" : ""}
+                  aria-pressed={historyMode === "ALL"}
                   onClick={() => setHistoryMode("ALL")}
                 >
                   {t(language, "ВСЕ")}
@@ -2544,6 +2559,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                   <button
                     key={item}
                     className={historyMode === item ? "active" : ""}
+                    aria-pressed={historyMode === item}
                     onClick={() => setHistoryMode(item)}
                   >
                     {MODE_META[item].short}
@@ -2551,11 +2567,17 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                 ))}
               </div>
               <div className="dc-case-archive">
-                {caseGroups.length === 0 && (
+                {!historyError && historyTotal !== null && caseGroups.length === 0 && (
                   <article className="dc-case-file empty">
                     <img src="/static/brand/favicon.ico" alt="" />
-                    <h2>{t(language, "Архив пока пуст")}</h2>
-                    <p>{t(language, "Зафиксируйте дело и сыграйте соответствующий матч.")}</p>
+                    {historyTotal ? (
+                      <h2>{language === "ru" ? "Нет дел по фильтру" : "No matching cases"}</h2>
+                    ) : (
+                      <>
+                        <h2>{t(language, "Архив пока пуст")}</h2>
+                        <p>{t(language, "Зафиксируйте дело и сыграйте соответствующий матч.")}</p>
+                      </>
+                    )}
                   </article>
                 )}
                 {caseGroups.map((group, index) => {
@@ -2644,7 +2666,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                                   <small>
                                     {localizeServerText(item.explanation, language) ||
                                       statusLabel(item.status, language)}{" "}
-                                    · {DIFFICULTY_LABEL[item.difficulty] || item.difficulty}
+                                    · {item.difficulty}
                                   </small>
                                 </p>
                                 <em>
@@ -2710,7 +2732,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                   )
                 })}
               </div>
-              {historyCases.length < historyTotal && (
+              {historyTotal !== null && historyCases.length < historyTotal && (
                 <button className="dc-ghost dc-history-more" onClick={() => void loadMoreHistory()}>
                   {language === "ru" ? "ЗАГРУЗИТЬ ЕЩЁ" : "LOAD MORE"} · {historyCases.length}/
                   {historyTotal}
@@ -2813,11 +2835,15 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                         }`}
                       >
                         <i />
-                        {companion?.online
-                          ? t(language, "В СЕТИ")
-                          : companion?.paired
-                            ? t(language, "ПРИВЯЗАН · НЕ В СЕТИ")
-                            : t(language, "НЕ ПОДКЛЮЧЕН")}
+                        {companionError
+                          ? language === "ru"
+                            ? "Статус недоступен"
+                            : "Status unavailable"
+                          : companion?.online
+                            ? t(language, "В СЕТИ")
+                            : companion?.paired
+                              ? t(language, "ПРИВЯЗАН · НЕ В СЕТИ")
+                              : t(language, "НЕ ПОДКЛЮЧЕН")}
                       </span>
                     </div>
 
@@ -2865,22 +2891,18 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                                 {device.last_seen_at ? fmt(device.last_seen_at, language) : "—"}
                               </small>
                             </p>
-                            {device.revoked_at ? (
-                              <em>{language === "ru" ? "ОТКЛЮЧЕНО" : "REVOKED"}</em>
-                            ) : (
-                              <button
-                                className="dc-ghost"
-                                onClick={() => void revokeCompanionDevice(device)}
-                              >
-                                {language === "ru" ? "Отключить" : "Disconnect"}
-                              </button>
-                            )}
+                            <button
+                              className="dc-ghost"
+                              onClick={() => void revokeCompanionDevice(device)}
+                            >
+                              {language === "ru" ? "Отключить" : "Disconnect"}
+                            </button>
                           </div>
                         ))}
                       </div>
                     ) : null}
 
-                    {pairing ? (
+                    {pairing && Date.parse(pairing.expires_at) > clock ? (
                       <div className="dc-pairing-code">
                         <span>{t(language, "КОД ПРИВЯЗКИ")}</span>
                         <strong>{pairing.code}</strong>
@@ -2920,7 +2942,11 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                       )}
 
                       {!companion?.online && (
-                        <button className="dc-ghost" onClick={startCompanionPairing}>
+                        <button
+                          className="dc-ghost"
+                          disabled={pairingPending}
+                          onClick={startCompanionPairing}
+                        >
                           {companion?.paired
                             ? t(language, "Перепривязать")
                             : t(language, "У меня уже установлен")}
@@ -2928,7 +2954,11 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                       )}
 
                       {companion?.paired && (
-                        <button className="dc-ghost" onClick={revokeCompanion}>
+                        <button
+                          className="dc-ghost"
+                          disabled={pairingPending}
+                          onClick={revokeCompanion}
+                        >
                           {t(language, "Отключить")}
                         </button>
                       )}
@@ -2956,14 +2986,35 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                         "Удаление профиля уничтожит аккаунт, контрактные доски и опыт без возможности восстановления.",
                       )}
                     </p>
+                    {deletion === "error" && (
+                      <p role="alert">
+                        {language === "ru"
+                          ? "Сервер не подтвердил удаление аккаунта."
+                          : "The server did not confirm account deletion."}
+                      </p>
+                    )}
                     <button
-                      onClick={() =>
-                        confirm(t(language, "Удалить аккаунт и все данные?")) &&
-                        api("/api/account/delete", csrf, {
-                          method: "POST",
-                          body: JSON.stringify({ confirmation: "DELETE" }),
-                        }).then(() => location.assign("/"))
-                      }
+                      type="button"
+                      disabled={deletion === "pending"}
+                      onClick={async () => {
+                        if (!confirm(t(language, "Удалить аккаунт и все данные?"))) return
+                        setDeletion("pending")
+                        try {
+                          const result = await api<{ deleted: boolean }>(
+                            "/api/account/delete",
+                            csrf,
+                            {
+                              method: "POST",
+                              body: JSON.stringify({ confirmation: "DELETE" }),
+                              signal: AbortSignal.timeout(30000),
+                            },
+                          )
+                          if (result.deleted === true) location.assign("/")
+                          else setDeletion("error")
+                        } catch {
+                          setDeletion("error")
+                        }
+                      }}
                     >
                       {language === "ru" ? "Удалить мои данные" : "Delete my data"}
                     </button>

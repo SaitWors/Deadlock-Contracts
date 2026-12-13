@@ -6,6 +6,51 @@ import { request, useResource } from "./community/api"
 import { useLanguage } from "./i18n"
 import "./account-menu.css"
 
+export function SignOutButton({
+  csrf,
+  label,
+  className,
+}: {
+  csrf: string
+  label: string
+  className?: string
+}) {
+  const [busy, setBusy] = useState(false)
+  const { language } = useLanguage()
+  const [error, setError] = useState(false)
+  return (
+    <>
+      {error && (
+        <p role="alert">
+          {language === "ru" ? "Не удалось выйти из аккаунта." : "Could not sign out."}
+        </p>
+      )}
+      <button
+        type="button"
+        className={className}
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          setError(false)
+          try {
+            const result = await request<{ ok: boolean }>("/api/auth/logout", csrf, {
+              method: "POST",
+              signal: AbortSignal.timeout(15000),
+            })
+            if (!result.ok) throw new Error()
+            location.assign("/")
+          } catch {
+            setError(true)
+            setBusy(false)
+          }
+        }}
+      >
+        {label}
+      </button>
+    </>
+  )
+}
+
 export default function AccountMenu({
   user,
   level,
@@ -23,8 +68,6 @@ export default function AccountMenu({
   const { language, locale } = useLanguage()
   const ru = language === "ru"
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
   const panelId = useId()
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -161,24 +204,11 @@ export default function AccountMenu({
               </button>
             </div>
           )}
-          {error && <p role="alert">{error}</p>}
-          <button
+          <SignOutButton
             className="bureau-profile-logout"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true)
-              setError("")
-              try {
-                await request("/api/auth/logout", csrf, { method: "POST" })
-                location.assign("/")
-              } catch (reason) {
-                setError((reason as Error).message)
-                setBusy(false)
-              }
-            }}
-          >
-            {ru ? "Выйти" : "Sign out"}
-          </button>
+            csrf={csrf}
+            label={ru ? "Выйти" : "Sign out"}
+          />
         </section>
       )}
     </div>

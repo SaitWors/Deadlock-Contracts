@@ -97,6 +97,7 @@ test("the owner reward form binds the selected pack and keeps the same request a
     if (init.method === "POST") {
       submissions.push({ url, body: JSON.parse(init.body) })
       if (submissions.length === 1) throw new Error("Connection lost")
+      if (submissions.length === 2) return new Response("{")
       return response({ id: "grant" })
     }
     assert.equal(url, "/api/owner/archive/packs?offset=0")
@@ -136,6 +137,9 @@ test("the owner reward form binds the selected pack and keeps the same request a
   assert.equal(submissions[0].body.quantity, 3)
   await api.act(async () => button(doc, "Повторить сохранённую выдачу").click())
   assert.deepEqual(submissions[1], submissions[0])
+  assert.equal(grants, 0, "a truncated HTTP 200 must not consume the saved request")
+  await api.act(async () => button(doc, "Повторить сохранённую выдачу").click())
+  assert.deepEqual(submissions[2], submissions[0])
   assert.equal(grants, 1)
   assert.equal(w.sessionStorage.getItem("dc-owner-reward:owner:streamer"), null)
   await api.act(async () => root.unmount())
