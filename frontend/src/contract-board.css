@@ -448,7 +448,7 @@ html[data-motion="reduced"] .ns-private .dc-contract-dossier :is(*, .dc-motion-c
 }
 :root .ns-private .dc-contract-dossier .dc-motion-selection-actions {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 10px;
 }
 :root .ns-private .dc-contract-dossier .dc-motion-selection-actions > button {
@@ -510,6 +510,7 @@ html[data-motion="reduced"] .ns-private .dc-contract-dossier :is(*, .dc-motion-c
 }
 :root .ns-private .dc-contract-dossier .dc-motion-selection-actions {
   width: 100%;
+  --ritual-control-padding: 8px;
 }
 :root .ns-private .dc-contract-dossier .dc-motion-selection-actions .dc-motion-lock {
   min-width: 0;

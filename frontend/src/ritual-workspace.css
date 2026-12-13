@@ -106,7 +106,7 @@ html[data-theme] .bureau-app.ritual-workspace .ritual-daily-receipt p { margin-b
   html[data-theme] .bureau-app.ritual-workspace .archive-tabs button { padding-inline:12px; }
   html[data-theme] .bureau-app.ritual-workspace .archive-grid { gap:14px; }
   html[data-theme] .bureau-app.ritual-workspace .archive-grid>article { padding:10px; }
-  html[data-theme] .bureau-app.ritual-workspace .ritual-daily-pack { grid-template-columns:1fr; padding:24px 20px; gap:32px; }
+  html[data-theme] .bureau-app.ritual-workspace .ritual-daily-pack { grid-template-columns:minmax(0,1fr); padding:24px 20px; gap:32px; }
   html[data-theme] .bureau-app.ritual-workspace .ritual-pack-art { max-width:260px; }
 }
 html[data-motion="reduced"] .bureau-app.ritual-workspace progress::-webkit-progress-value { transition:none; }

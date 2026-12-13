@@ -79,13 +79,18 @@ try {
       await page.setViewportSize({ width, height: 850 })
       assert.deepEqual(await page.evaluate(layoutIssues), [], language + " at " + width)
     }
-    await page.setViewportSize({ width: 360, height: 740 })
+    await page.setViewportSize({ width: 320, height: 740 })
     const toggle = page.locator(".bureau-menu-toggle")
     await toggle.click()
     await page.locator(".bureau-mobile-nav .dc-language-switch").waitFor()
     await page.keyboard.press("Escape")
     assert.equal(await toggle.getAttribute("aria-expanded"), "false")
     await first.click()
+    const heights = await page
+      .locator(".dc-motion-selection-actions > button")
+      .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height))
+    assert.equal(heights.length, 2)
+    assert.equal(heights[0], heights[1], "Reset and sign buttons must align")
     await page.locator(".dc-motion-lock").click()
     await page.locator(".signing-dialog[open]").waitFor()
     await page.keyboard.press("Escape")
@@ -99,12 +104,17 @@ try {
     for (const width of [320, 768, 1280]) {
       await page.setViewportSize({ width, height: 850 })
       assert.ok(
-        await artwork.evaluate(
-          (art) =>
+        await artwork.evaluate((art) => {
+          const box = art.getBoundingClientRect()
+          const panel = art.parentElement.getBoundingClientRect()
+          return (
+            box.left >= panel.left &&
+            box.right <= panel.right &&
             art.querySelector("span").getBoundingClientRect().bottom <
-            art.querySelector("i").getBoundingClientRect().top,
-        ),
-        "Daily pack stamp should clear the title at " + width,
+              art.querySelector("i").getBoundingClientRect().top
+          )
+        }),
+        "Daily pack artwork should fit its panel and clear the stamp at " + width,
       )
     }
     assert.deepEqual(errors, [])
