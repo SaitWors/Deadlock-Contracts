@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 import path from "node:path"
 import { readFileSync } from "node:fs"
-import { resolvePublicRoute } from "./src/publicRoutes"
+import { resolvePublicRoute } from "./src/publicRoutes.ts"
 
 export default defineConfig({
   base: "/static/",
@@ -42,6 +42,8 @@ export default defineConfig({
     manifest: true,
     sourcemap: false,
     minify: true,
+    // Reuse the same cached artwork across pages and dialogs instead of embedding copies in JS.
+    assetsInlineLimit: 1024,
     assetsDir: "assets",
     emptyOutDir: true,
   },

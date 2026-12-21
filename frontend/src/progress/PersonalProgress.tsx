@@ -173,16 +173,55 @@ function GoalCard({
   )
 }
 
+function HeroLabel({
+  hero,
+  language,
+}: {
+  hero: ProgressDebrief | ProgressHero
+  language: Language
+}) {
+  const id = hero.hero_id
+  return (
+    <span className="progress-hero-label">
+      {hero.hero_name_i18n && hasNumber(id) ? (
+        <>
+          <img
+            key={id}
+            src={`/static/assets/heroes/${id}.webp`}
+            alt=""
+            width={40}
+            height={40}
+            loading="lazy"
+            onError={(event) => {
+              event.currentTarget.hidden = true
+            }}
+          />
+          {progressText(hero.hero_name_i18n, language)}
+        </>
+      ) : (
+        <>
+          {progressCopy(language).unknownHero}
+          {hasNumber(id) && <small>#{id}</small>}
+        </>
+      )}
+    </span>
+  )
+}
+
 function Debrief({
   data,
+  minimum,
   language,
   onNext,
 }: {
   data: ProgressDebrief
+  minimum: number
   language: Language
   onNext: () => void
 }) {
   const copy = progressCopy(language)
+  const needsMoreMatches = (row: ProgressDebrief["comparisons"][number]) =>
+    hasNumber(row.current) && row.median === null && row.delta === null && row.n < minimum
   const formatDate = () => {
     if (!data.played_at || !Number.isFinite(Date.parse(data.played_at))) return copy.noData
     return new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-US", {
@@ -198,8 +237,9 @@ function Debrief({
           <h3>
             {copy.match} #{data.match_id}
           </h3>
-          <p>
-            {formatDate()} · {copy.hero} {hasNumber(data.hero_id) ? `#${data.hero_id}` : "—"}
+          <p className="progress-match-meta">
+            <HeroLabel hero={data} language={language} />
+            {formatDate()}
           </p>
         </div>
         <span className="progress-source">{sourceName(data.source, language)}</span>
@@ -212,9 +252,13 @@ function Debrief({
           copy.noBaseline
         ) : (
           <>
-            {progressNumber(data.baseline_sample_size, language)} {copy.prior}{" "}
-            {data.baseline_scope === "SAME_HERO" ? copy.baselineHero : copy.baselineMode}.
+            {copy.prior}{" "}
+            {data.baseline_scope === "SAME_HERO" ? copy.baselineHero : copy.baselineMode} ·{" "}
+            {progressNumber(data.baseline_sample_size, language)}
           </>
+        )}
+        {data.comparisons.some(needsMoreMatches) && (
+          <strong>{copy.minimumComparison(minimum, data.baseline_scope === "SAME_HERO")}</strong>
         )}
       </p>
       {data.comparisons.length ? (
@@ -234,24 +278,30 @@ function Debrief({
                 <tr key={comparison.metric} data-metric={comparison.metric}>
                   <th scope="row">{metricName(comparison.metric, language)}</th>
                   <td>{progressNumber(comparison.current, language)}</td>
-                  <td>
-                    {progressNumber(comparison.median, language)}
-                    {hasNumber(comparison.n) &&
-                      (comparison.n > 0 || hasNumber(comparison.current)) && (
-                        <small className="progress-metric-sample">
-                          n={progressNumber(comparison.n, language)}
-                        </small>
-                      )}
-                  </td>
-                  <td
-                    className={
-                      comparison.improved && hasNumber(comparison.delta) ? "is-positive" : ""
-                    }
-                  >
-                    {hasNumber(comparison.delta)
-                      ? `${comparison.delta > 0 ? "+" : ""}${progressNumber(comparison.delta, language)}`
-                      : copy.noData}
-                  </td>
+                  {needsMoreMatches(comparison) ? (
+                    <td colSpan={2}>{copy.sampleCount(comparison.n, minimum)}</td>
+                  ) : (
+                    <>
+                      <td>
+                        {progressNumber(comparison.median, language)}
+                        {hasNumber(comparison.n) &&
+                          (comparison.n > 0 || hasNumber(comparison.current)) && (
+                            <small className="progress-metric-sample">
+                              n={progressNumber(comparison.n, language)}
+                            </small>
+                          )}
+                      </td>
+                      <td
+                        className={
+                          comparison.improved && hasNumber(comparison.delta) ? "is-positive" : ""
+                        }
+                      >
+                        {hasNumber(comparison.delta)
+                          ? `${comparison.delta > 0 ? "+" : ""}${progressNumber(comparison.delta, language)}`
+                          : copy.noData}
+                      </td>
+                    </>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -320,7 +370,7 @@ function HeroDossier({ heroes, language }: { heroes: ProgressHero[]; language: L
           {heroes.map((hero) => (
             <article className="progress-hero" key={hero.hero_id}>
               <h3>
-                {copy.hero} #{hero.hero_id}
+                <HeroLabel hero={hero} language={language} />
               </h3>
               <dl className="progress-hero-counts">
                 <div>
@@ -667,6 +717,7 @@ export default function PersonalProgress({
               (data.debrief ? (
                 <Debrief
                   data={data.debrief}
+                  minimum={data.minimum_sample_size}
                   language={language}
                   onNext={() => {
                     setTab("goal")

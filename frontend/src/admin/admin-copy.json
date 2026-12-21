@@ -104,8 +104,8 @@
     ["СИСТЕМНЫЕ УВЕДОМЛЕНИЯ / УПРАВЛЕНИЕ", "SYSTEM ANNOUNCEMENTS / CONTROL PLANE"],
     ["Центр уведомлений", "Announcement center"],
     [
-      "Черновики, расписание, безопасный preview, аудит публикаций и базовые метрики.",
-      "Drafts, scheduling, safe previews, publication audit, and basic metrics."
+      "Черновики, расписание, предпросмотр, история публикаций и статистика.",
+      "Drafts, scheduling, previews, publication history and metrics."
     ],
     ["+ СОЗДАТЬ УВЕДОМЛЕНИЕ", "+ CREATE ANNOUNCEMENT"],
     [
@@ -173,10 +173,12 @@
     ["Оверлей", "Overlay"],
     ["Уменьшить движение", "Reduced motion"],
     ["Заголовок уведомления", "Announcement title"],
-    ["Здесь появится безопасный текстовый preview.", "A safe text preview will appear here."],
+    ["Здесь появится текст уведомления.", "Your announcement text will appear here."],
     ["Подробнее", "Learn more"],
     ["Редакция", "Revision"],
     ["Статус", "Status"],
+    ["Предыдущая страница", "Previous page"],
+    ["Следующая страница", "Next page"],
     ["Создал", "Created by"],
     ["Обновлено", "Updated"],
     ["ЗАГРУЗИТЬ МЕТРИКИ", "LOAD METRICS"],
@@ -199,7 +201,7 @@
     ["истёк", "expired"],
     ["Заявка принудительно перехвачена.", "The review was forcibly claimed."],
     ["Заявка взята в работу на 10 минут.", "The review was claimed for 10 minutes."],
-    ["Claim освобождён.", "Claim released."],
+    ["Заявка освобождена.", "Claim released."],
     ["Сначала возьмите заявку в работу.", "Claim the review first."],
     [
       "Для NEEDS_INFO добавьте пояснение минимум из 5 символов.",
@@ -223,25 +225,25 @@
       "Enter an actual value for COMPLETED on “{0}”: no automatic value is available."
     ],
     [
-      "Review закрыт. В очередь наград отправлено +{0} XP.",
+      "Проверка завершена. В очередь наград отправлено +{0} XP.",
       "Review closed. +{0} XP was sent to the rewards queue."
     ],
-    ["Прямая ссылка на Review скопирована.", "The review link was copied."],
+    ["Прямая ссылка на проверку скопирована.", "The review link was copied."],
     ["ОЧЕРЕДЬ ПРОВЕРОК / МОДЕРАЦИЯ", "REVIEW INBOX / MODERATION DESK"],
     ["Внутренняя проверка", "Internal Review"],
     [
-      "Claim координирует работу модераторов. Финальное решение всё равно фиксируется транзакционно через ModerationService.",
-      "Claims coordinate moderators. The final decision is still recorded transactionally through ModerationService."
+      "Возьмите заявку в работу на 10 минут, чтобы коллеги видели, кто её проверяет. Перед подтверждением проверьте решение и сумму награды.",
+      "Claim a review for 10 minutes so other moderators know who is working on it. Check the decision and reward before confirming."
     ],
     ["в текущем фильтре", "in the current filter"],
-    ["Review ID, Match ID, Board ID, игрок", "Review ID, Match ID, Board ID, player"],
+    ["ID проверки, матча, дела или игрок", "Review ID, Match ID, Board ID, player"],
     ["Все режимы", "All modes"],
-    ["Все claims", "All claims"],
+    ["Все назначения", "All claims"],
     ["Свободные", "Unclaimed"],
     ["Мои", "Mine"],
     ["В работе", "Claimed"],
-    ["Любой settlement", "Any settlement"],
-    ["Любой audit", "Any audit"],
+    ["Все источники расчёта", "Any settlement"],
+    ["Все статусы аудита", "Any audit"],
     ["Любой приоритет", "Any priority"],
     ["Высокий ≤ 25", "High ≤ 25"],
     ["Обычный > 25", "Normal > 25"],
@@ -250,15 +252,15 @@
     ["Старше часа", "Older than 1 hour"],
     ["Старше 6 часов", "Older than 6 hours"],
     ["Старше суток", "Older than 1 day"],
-    ["Причина Review", "Review reason"],
-    ["Модератор claim", "Claim moderator"],
+    ["Причина проверки", "Review reason"],
+    ["Ответственный модератор", "Claim moderator"],
     ["Очередь пуста.", "The queue is empty."],
     ["Нет записей по выбранным фильтрам.", "No records match the selected filters."],
-    ["МОЙ CLAIM · {0}", "MY CLAIM · {0}"],
+    ["У МЕНЯ · {0}", "MY CLAIM · {0}"],
     ["В РАБОТЕ · {0}", "CLAIMED · {0}"],
     ["СВОБОДНО", "UNCLAIMED"],
     [
-      "Выберите Review слева или откройте прямую ссылку /admin/reviews/<id>.",
+      "Выберите проверку в очереди или откройте ссылку /admin/reviews/<id>.",
       "Select a review on the left or open a direct link at /admin/reviews/<id>."
     ],
     ["← К очереди", "← Back to queue"],
@@ -271,8 +273,8 @@
     ["+10 МИН", "+10 MIN"],
     ["ОСВОБОДИТЬ", "RELEASE"],
     ["ПЕРЕХВАТИТЬ", "FORCE CLAIM"],
-    ["СНЯТЬ CLAIM", "FORCE RELEASE"],
-    ["МОЙ CLAIM · осталось {0}", "MY CLAIM · {0} remaining"],
+    ["СНЯТЬ НАЗНАЧЕНИЕ", "FORCE RELEASE"],
+    ["У МЕНЯ · осталось {0}", "MY CLAIM · {0} remaining"],
     ["В работе у {0} · {1}", "Claimed by {0} · {1}"],
     ["Заявка свободна", "Review is unclaimed"],
     ["· ПРИОРИТЕТ", "· PRIORITY"],
@@ -285,15 +287,15 @@
     ["ЦЕЛОСТНОСТЬ", "INTEGRITY"],
     ["АУДИТ", "AUDIT"],
     ["УВЕРЕННОСТЬ В РЕЖИМЕ", "MODE CONFIDENCE"],
-    ["Почему создан Review", "Why this review was created"],
+    ["Почему нужна проверка", "Why this review was created"],
     ["Причина не указана.", "No reason provided."],
     ["Контракт / требовалось", "Contract / required"],
     ["Получено", "Actual"],
-    ["Capability / источник", "Capability / source"],
+    ["Показатель / источник", "Capability / source"],
     ["Решение", "Decision"],
     ["Ручной факт", "Manual actual value"],
     ["Факт сервера: {0}", "Server actual: {0}"],
-    ["Предыдущие Evaluation ·", "Previous evaluations ·"],
+    ["Предыдущие оценки ·", "Previous evaluations ·"],
     ["Причина FAILED / VOID", "FAILED / VOID reason"],
     ["Не требуется / не выбрана", "Not required / not selected"],
     ["Заметка модератора", "Moderator note"],
@@ -306,9 +308,9 @@
     ["ПРЕДПРОСМОТР РЕШЕНИЯ / ЕЩЁ НЕ СОХРАНЕНО", "DECISION PREVIEW / NO WRITE YET"],
     ["Что будет изменено", "What will change"],
     ["Дело →", "Board →"],
-    ["· discovery будет возобновлён", "· discovery will resume"],
+    ["· поиск матча возобновится", "· discovery will resume"],
     ["ПОДТВЕРДИТЬ И ЗАКРЫТЬ", "CONFIRM AND CLOSE"],
-    ["История Review ·", "Review history ·"],
+    ["История проверки ·", "Review history ·"],
     ["Технические данные", "Technical data"],
     ["Убийства", "Kills"],
     ["Смерти", "Deaths"],
@@ -387,16 +389,40 @@
       "Введите одноразовый код из приложения-аутентификатора.",
       "Enter the one-time code from your authenticator app."
     ],
-    ["Staff-доступ подтверждён на {0} минут.", "Staff access confirmed for {0} minutes."],
+    ["Доступ подтверждён на {0} мин.", "Staff access confirmed for {0} minutes."],
+    ["Закрыть", "Dismiss"],
+    ["Не удалось загрузить данные.", "Could not load data."],
+    ["Повторить", "Retry"],
+    ["Редактор уведомления", "Announcement editor"],
+    ["Закрыть редактор", "Close editor"],
+    [
+      "Закрыть редактор и потерять несохранённые изменения?",
+      "Close the editor and discard unsaved changes?"
+    ],
+    ["Управление доступом", "Access controls"],
+    [
+      "Активировать {0} ({1})? Игрок снова сможет войти. Старые подключения не восстановятся.",
+      "Reactivate {0} ({1})? The player can sign in again. Previous connections will not be restored."
+    ],
     ["Административная сессия заблокирована.", "The admin session was locked."],
     ["Сохранить роль и публичные бейджи для {0}?", "Save the role and public badges for {0}?"],
     [
       "Роль и публичные бейджи обновлены. Изменение записано в аудит.",
       "Role and public badges updated. The change was recorded in the audit log."
     ],
-    ["Отозвать все токены Companion у {0}?", "Revoke all Companion tokens for {0}?"],
+    [
+      "Отозвать Companion у {0} ({1})? Все устройства потребуется привязать заново.",
+      "Revoke Companion for {0} ({1})? All devices will need to be paired again."
+    ],
     ["Companion пользователя отозван.", "The user's Companion tokens were revoked."],
-    ["Завершить все веб-сессии пользователя {0}?", "End all web sessions for {0}?"],
+    [
+      "Завершить все веб-сессии для {0} ({1})? Игроку придётся заново войти на сайт на каждом устройстве.",
+      "End all web sessions for {0} ({1})? The player will need to sign in again on every device."
+    ],
+    [
+      "Приостановить доступ для {0} ({1})? Завершатся все сессии, отключатся Companion и Telegram. Коды привязки Companion станут недействительны.",
+      "Suspend {0} ({1})? This ends all sessions, disconnects Companion and Telegram and invalidates unused Companion pairing codes."
+    ],
     ["Веб-сессии пользователя завершены.", "The user's web sessions were ended."],
     ["Причина изменения статуса {0} → {1}:", "Reason for changing the status of {0} → {1}:"],
     ["Временная блокировка администратором", "Temporary suspension by an administrator"],
@@ -435,7 +461,10 @@
     ],
     ["Проверка матча #{0} уже находится в очереди.", "The check for match #{0} is already queued."],
     ["Матч #{0} поставлен на повторную проверку.", "Match #{0} was queued for another check."],
-    ["Отозвать устройство {0} пользователя {1}?", "Revoke device {0} belonging to {1}?"],
+    [
+      "Отозвать устройство {0} пользователя {1}? Для подключения Companion потребуется новая привязка.",
+      "Revoke device {0} belonging to {1}? The player will need to pair Companion again."
+    ],
     ["Устройство отозвано.", "Device revoked."],
     ["Изменений шаблона нет.", "There are no template changes."],
     [
@@ -468,8 +497,8 @@
     ["КОНСОЛЬ ОПЕРАЦИЙ / ADMIN MAX", "OPERATIONS CONSOLE / ADMIN MAX"],
     ["Консоль операций", "Operations console"],
     [
-      "Control plane для пользователей, матчей, дел, Companion, очередей и каталога контрактов. Прямого SQL, shell-доступа и отображения секретов нет. Опасные изменения доступны только OWNER и всегда попадают в audit.",
-      "Manage users, matches, cases, Companion, queues, and the contract catalog. Direct SQL, shell access, and secrets are unavailable. Sensitive changes are restricted to OWNER and always audited."
+      "Доступные разделы зависят от вашей роли. Изменения доступа игроков записываются в журнал аудита.",
+      "Your role determines which sections you see. Changes to player access are recorded in the audit log."
     ],
     ["СЕССИЯ ДО", "SESSION UNTIL"],
     ["ЗАБЛОКИРОВАТЬ СЕССИЮ", "LOCK SESSION"],
@@ -505,6 +534,10 @@
     ["14 дней", "14 days"],
     ["Загрузка…", "Loading…"],
     ["Ник, SteamID64 или Account ID", "Name, SteamID64, or Account ID"],
+    ["Роль игрока", "Player role"],
+    ["Статус игрока", "Player status"],
+    ["Состояние Companion", "Companion status"],
+    ["Сортировка игроков", "Sort players"],
     ["Все роли", "All roles"],
     ["Все статусы", "All statuses"],
     ["Любой Companion", "Any Companion"],

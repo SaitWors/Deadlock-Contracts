@@ -26,13 +26,26 @@ export default function CardReviewDesk({
   const data = useResource<{ items: Card[]; total: number }>(
     `/api/admin/archive/cards?status=${status}&offset=${offset}`,
   )
-  const decide = async (card: Card, action: string) => {
+  const decide = async (card: Card, action: "PUBLISH" | "REJECT" | "ARCHIVE") => {
     if (!notes[card.id]?.trim() || notes[card.id].trim().length < 3) {
       setError(
         ru ? "Добавьте пояснение: минимум 3 символа." : "Add a note of at least 3 characters.",
       )
       return
     }
+    const name = `«${card.title}» (#${card.id.slice(0, 8)})`
+    const question = {
+      PUBLISH: ru
+        ? `Опубликовать ${name}? Дизайн будет зафиксирован. Автор увидит пояснение.`
+        : `Publish ${name}? The design will be locked and the author will see your note.`,
+      REJECT: ru
+        ? `Вернуть ${name} на доработку? Автор увидит пояснение. Карточка останется неопубликованной.`
+        : `Send ${name} back for changes? The author will see your note. The card will remain unpublished.`,
+      ARCHIVE: ru
+        ? `Снять ${name} с публикации? Карточка перейдёт в архив. Автор увидит пояснение.`
+        : `Unpublish ${name}? The card will move to the archive and the author will see your note.`,
+    }
+    if (!window.confirm(question[action])) return
     setBusy(true)
     setError("")
     try {
@@ -148,7 +161,7 @@ export default function CardReviewDesk({
                             }
                           />
                         </label>
-                        <div className="archive-actions">
+                        <div className="archive-actions" role="group" aria-label={card.title}>
                           {card.status === "PENDING" ? (
                             <>
                               <button
@@ -158,12 +171,20 @@ export default function CardReviewDesk({
                               >
                                 {ru ? "Опубликовать" : "Publish"}
                               </button>
-                              <button disabled={busy} onClick={() => void decide(card, "REJECT")}>
+                              <button
+                                className="dc-danger"
+                                disabled={busy}
+                                onClick={() => void decide(card, "REJECT")}
+                              >
                                 {ru ? "Вернуть на доработку" : "Request changes"}
                               </button>
                             </>
                           ) : (
-                            <button disabled={busy} onClick={() => void decide(card, "ARCHIVE")}>
+                            <button
+                              className="dc-danger"
+                              disabled={busy}
+                              onClick={() => void decide(card, "ARCHIVE")}
+                            >
                               {ru ? "Снять с публикации" : "Unpublish"}
                             </button>
                           )}

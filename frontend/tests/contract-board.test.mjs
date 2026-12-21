@@ -96,6 +96,7 @@ test("slow initial board exposes loading rather than an empty board", async () =
   )
   assert.equal(doc.querySelectorAll(".dc-motion-contract-card").length, 0)
   assert.equal(doc.querySelector(".dc-deadline-strip"), null)
+  assert.equal(doc.querySelector(".dc-board-rules"), null)
 })
 
 test("failed initial board can be retried without changing selection APIs", async () => {
@@ -153,6 +154,7 @@ test("selection stays capped at three and opens the existing signing dialog", as
   const sign = button(doc, "Подписать дело")
   const selection = doc.querySelector('.dc-motion-selection-copy [role="status"]')
   const cards = [...doc.querySelectorAll(".dc-motion-contract-card")]
+  assert.ok(doc.querySelector(".dc-board-intro"))
   assert.equal(sign.disabled, true)
   assert.match(selection.textContent, /0 \/ 3 выбрано/)
 
@@ -223,10 +225,14 @@ for (const language of ["ru", "en"])
       assert.ok(context.querySelector('[role="status"]'))
       assert.equal(context.querySelector("details").open, false)
       assert.doesNotMatch(context.textContent, /ПРОВАЛЕНО|FAILED|\d+%|\d+ (?:минут|minutes)/)
+      const rules = doc.querySelector(".dc-board-rules")
+      assert.equal(!!doc.querySelector(".dc-board-intro"), false)
+      assert.equal(rules.closest("details, [hidden]"), null)
       assert.match(
-        doc.querySelector(".dc-board-rules").textContent,
-        language === "ru" ? /Лимит матчей для этого дела: 4/ : /Match limit for this case: 4/,
+        rules.textContent,
+        language === "ru" ? /Матчей на дело.*4/ : /Matches per case.*4/,
       )
+      assert.match(rules.textContent, language === "ru" ? /не суммируется/ : /does not carry over/)
       assert.match(doc.querySelector(".dc-deadline-strip").textContent, /4\/4/)
       assert.equal(doc.querySelectorAll(".dc-motion-contract-card:disabled").length, 6)
       if (provider?.match_id) assert.match(context.querySelector("details").textContent, /#8675309/)
@@ -377,7 +383,7 @@ for (const status of ["LOCKED", "VERIFYING", "REVIEW_REQUIRED"])
     assert.match(card.querySelector(".dc-eyebrow").textContent, /5\/5/)
     const log = card.querySelector(".dc-attempt-log")
     assert.equal(log.open, false)
-    assert.match(log.textContent, /VERIFICATION LOG · 1/)
+    assert.match(log.textContent, /Verification log · 1/)
     assert.match(log.textContent, /MATCH #12345/)
     assert.equal(log.querySelector("time").dateTime, item.evaluations[0].created_at)
   })

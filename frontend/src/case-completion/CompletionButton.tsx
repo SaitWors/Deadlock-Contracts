@@ -179,18 +179,14 @@ export default function CompletionButton({
         disabled={context.busy}
         onClick={() => void context.show(boardId)}
       >
-        <SvgIcon name={viewed ? "repeat" : "circle-check"} size={18} />
-        {primary
+        <SvgIcon name={viewed ? "repeat" : "eye"} size={18} />
+        {viewed
           ? ru
+            ? "Смотреть ещё раз"
+            : "Replay result"
+          : ru
             ? "Посмотреть результат"
-            : "View result"
-          : viewed
-            ? ru
-              ? "Повторить итог"
-              : "Replay result"
-            : ru
-              ? "Завершить контракт"
-              : "Finish contract"}
+            : "View result"}
       </button>
     </div>
   )

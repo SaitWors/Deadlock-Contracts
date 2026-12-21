@@ -13,6 +13,7 @@ from ..models import (
     MissionDefinition, RewardLedgerEntry, User,
 )
 from .adaptive_profile import _metric_values
+from .hero_catalog import HERO_NAMES
 from .match_trust import (
     independent_provider_parts, provider_has_client_source,
     provider_has_independent_source, provider_parts,
@@ -247,6 +248,7 @@ def _debrief(
     played_at = latest.ended_at or latest.started_at
     return {
         "match_id": str(latest.external_match_id), "hero_id": participant.hero_id,
+        "hero_name_i18n": HERO_NAMES.get(participant.hero_id),
         "played_at": played_at.isoformat() if played_at else None, "source": source,
         "baseline_sample_size": len(baseline), "baseline_scope": scope,
         "comparisons": comparisons, "contracts": contracts,
@@ -283,6 +285,7 @@ def _heroes(
         } for metric, values in _buckets(rows).items()]
         heroes.append({
             "hero_id": hero_id, "matches": len(rows), "contracts_completed": len(completed),
+            "hero_name_i18n": HERO_NAMES.get(hero_id),
             "records": records, "sources": _sources(rows),
         })
     return sorted(heroes, key=lambda row: (-row["matches"], row["hero_id"]))

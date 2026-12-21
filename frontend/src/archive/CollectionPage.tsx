@@ -1,8 +1,10 @@
+import CardFilters, { useCardFilters } from "./CardFilters"
 import Icon from "../icons/Icon"
 import { lazy, Suspense, useEffect, useState } from "react"
 import { request, useResource } from "../community/api"
 import { useLanguage } from "../i18n"
 import { Pager } from "./ArchivePage"
+import { CardStatus } from "./CardStudio"
 import CardSurface from "./CardSurface"
 import { FavoriteButton, FavoriteError, type FavoriteControls } from "./favorites"
 import {
@@ -39,18 +41,13 @@ export default function CollectionPage({
 }) {
   const { language, locale } = useLanguage()
   const ru = language === "ru"
-  const [hero, setHero] = useState("")
-  const [rank, setRank] = useState("")
-  const [winter, setWinter] = useState(false)
-  const [q, setQ] = useState("")
-  const [search, setSearch] = useState("")
-  const [offset, setOffset] = useState(0)
+  const filters = useCardFilters()
+  const { hero, rank, search, winter, offset, setOffset } = filters
   const [favoritesOnly, setFavoritesOnly] = useState(false)
-  const [selected, setSelected] = useState<string[]>([])
-  const [visible, setVisible] = useState(false)
+  const [draft, setDraft] = useState<Pick<Showcase, "card_ids" | "is_public"> | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
-  const [notice, setNotice] = useState("")
+  const [saved, setSaved] = useState(false)
   const [historyOffset, setHistoryOffset] = useState(0)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [duplicatesOnly, setDuplicatesOnly] = useState(Boolean(focusDuplicates))
@@ -71,26 +68,27 @@ export default function CollectionPage({
   const coverage = useResource<{ items: { hero: string; rank: string; count: number }[] }>(
     `/api/archive/inventory/coverage?refresh=${revision}&scope=${scope}`,
   )
-  const showcase = useResource<Showcase>("/api/archive/showcase")
+  const showcase = useResource<Showcase>("/api/archive/showcase", { reloadOnLanguageChange: false })
+  const selected = draft?.card_ids ?? showcase.data?.card_ids ?? []
+  const visible = draft?.is_public ?? showcase.data?.is_public ?? false
+  const dirty =
+    draft &&
+    showcase.data &&
+    (visible !== showcase.data.is_public || selected.join() !== showcase.data.card_ids?.join())
+  const locked = saving || !showcase.data
   const history = useResource<{ items: Receipt[]; total: number }>(
     `/api/archive/openings?offset=${historyOffset}&refresh=${revision}&scope=${scope}`,
   )
-  useEffect(() => {
-    if (showcase.data) {
-      setSelected(showcase.data.card_ids)
-      setVisible(showcase.data.is_public)
-    }
-  }, [showcase.data])
   useEffect(() => {
     if (!favoritesOnly) return
     setOffset(0)
     inventory.reload()
   }, [favorites.revision])
   const save = async () => {
-    if (!showcase.data) return
+    if (!showcase.data || !dirty || saving) return
     setSaving(true)
     setError("")
-    setNotice("")
+    setSaved(false)
     try {
       const result = await request<Showcase>("/api/archive/showcase", csrf, {
         method: "PUT",
@@ -101,17 +99,22 @@ export default function CollectionPage({
         }),
       })
       showcase.setData(result)
-      setNotice(ru ? "Витрина сохранена." : "Showcase saved.")
+      setDraft(null)
+      setSaved(true)
     } catch (reason) {
       setError((reason as Error).message)
     } finally {
       setSaving(false)
     }
   }
-  const toggle = (id: string) =>
-    setSelected((old) =>
-      old.includes(id) ? old.filter((value) => value !== id) : old.length < 3 ? [...old, id] : old,
-    )
+  const edit = (card_ids: string[], is_public = visible) => {
+    setSaved(false)
+    setDraft({ card_ids, is_public })
+  }
+  const toggle = (id: string) => {
+    if (selected.includes(id)) edit(selected.filter((value) => value !== id))
+    else if (selected.length < 3) edit([...selected, id])
+  }
   return (
     <section className="archive-collection">
       <h2>{ru ? "Моя коллекция" : "My collection"}</h2>
@@ -120,14 +123,13 @@ export default function CollectionPage({
           ? "Твои полученные карточки. Добавляй любимые в избранное и выбирай до трёх для витрины профиля."
           : "Your owned cards. Save your favorites and choose up to three for your profile showcase."}
       </p>
-      {(error || inventory.error || showcase.error || history.error || coverage.error) && (
+      {(inventory.error || showcase.error || history.error || coverage.error) && (
         <p role="alert">
-          {error || inventory.error || showcase.error || history.error || coverage.error}
+          {inventory.error || showcase.error || history.error || coverage.error}
           <button
             onClick={() => {
-              setError("")
               inventory.reload()
-              showcase.reload()
+              if (showcase.error) showcase.reload()
               history.reload()
               coverage.reload()
             }}
@@ -136,7 +138,6 @@ export default function CollectionPage({
           </button>
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
       <FavoriteError controls={favorites} />
       {coverage.data && (
         <div className="archive-collection-overview">
@@ -168,6 +169,11 @@ export default function CollectionPage({
                 {ru ? "Опубликованный каталог" : "Published catalogue"} ·{" "}
                 {collection.published_owned.toLocaleString(locale)} /{" "}
                 {collection.total.toLocaleString(locale)}
+              </p>
+              <p>
+                {ru
+                  ? "Коллекция включает снятые с публикации дизайны. Здесь учтены только опубликованные карточки с иллюстрациями."
+                  : "Your collection includes unpublished designs. This count covers only published cards with artwork."}
               </p>
               <div className="archive-coverage">
                 {meta.ranks
@@ -202,23 +208,23 @@ export default function CollectionPage({
           <summary>
             <Icon name="images" size={20} />
             <span>
-              {ru
-                ? `Витрина профиля: ${selected.length} / 3`
-                : `Profile showcase: ${selected.length} / 3`}
+              {ru ? "Витрина профиля" : "Profile showcase"}
+              {showcase.loading ? "…" : showcase.data && ` · ${selected.length} / 3`}
+              {dirty && (ru ? " · Не сохранено" : " · Unsaved")}
             </span>
             <Icon name="chevron-down" size={18} />
           </summary>
           <p>
             {ru
-              ? "Отметь до трёх карточек ниже. Они появятся в профиле в порядке выбора."
-              : "Select up to three cards below. They appear in the order selected."}
+              ? "Карточки появятся в порядке выбора. Снятие отметок очищает только витрину. Изменения вступят в силу после сохранения."
+              : "Cards appear in the order selected. Clearing only empties the showcase. Changes take effect when you save."}
           </p>
           <label className="archive-check">
             <input
               type="checkbox"
               checked={visible}
-              disabled={saving}
-              onChange={(event) => setVisible(event.target.checked)}
+              disabled={locked}
+              onChange={(event) => edit(selected, event.target.checked)}
             />
             {ru
               ? "Показывать выбранные карточки в публичном профиле"
@@ -232,72 +238,41 @@ export default function CollectionPage({
             </p>
           )}
           <div className="archive-actions">
-            <button disabled={saving || !showcase.data} onClick={() => void save()}>
-              {ru ? "Сохранить витрину" : "Save showcase"}
-            </button>
-            <button disabled={saving} onClick={() => setSelected([])}>
+            <button disabled={locked || !selected.length} onClick={() => edit([])}>
               {ru ? "Снять все отметки" : "Clear selection"}
             </button>
+            <button
+              className="archive-primary"
+              disabled={locked || !dirty}
+              onClick={() => void save()}
+            >
+              {saving
+                ? ru
+                  ? "Сохраняем…"
+                  : "Saving…"
+                : ru
+                  ? "Сохранить витрину"
+                  : "Save showcase"}
+            </button>
           </div>
+          {error && (
+            <p role="alert">
+              {error}{" "}
+              <button
+                onClick={() => {
+                  setError("")
+                  setDraft(null)
+                  showcase.reload()
+                }}
+              >
+                {ru ? "Загрузить сохранённую витрину" : "Reload saved showcase"}
+              </button>
+            </p>
+          )}
+          {saved && <p role="status">{ru ? "Витрина сохранена." : "Showcase saved."}</p>}
         </details>
       )}
-      <form
-        className="archive-filters"
-        onSubmit={(event) => {
-          event.preventDefault()
-          setSearch(q)
-          setOffset(0)
-        }}
-      >
-        <label>
-          {ru ? "Герой" : "Hero"}
-          <select
-            value={hero}
-            onChange={(event) => {
-              setHero(event.target.value)
-              setOffset(0)
-            }}
-          >
-            <option value="">{ru ? "Все герои" : "All heroes"}</option>
-            {meta.heroes.map((h) => (
-              <option key={h.key} value={h.key}>
-                {h.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {ru ? "Ранг" : "Rank"}
-          <select
-            value={rank}
-            onChange={(event) => {
-              setRank(event.target.value)
-              setOffset(0)
-            }}
-          >
-            <option value="">{ru ? "Все ранги" : "All ranks"}</option>
-            {meta.ranks.map((r) => (
-              <option key={r}>{r}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {ru ? "Название" : "Title"}
-          <input value={q} maxLength={80} onChange={(event) => setQ(event.target.value)} />
-        </label>
-        <button>{ru ? "Найти" : "Search"}</button>
-      </form>
-      <label className="archive-check">
-        <input
-          type="checkbox"
-          checked={winter}
-          onChange={(event) => {
-            setWinter(event.target.checked)
-            setOffset(0)
-          }}
-        />
-        {ru ? "Только Winter 2026" : "Winter 2026 only"}
-      </label>
+      <CardFilters mode="collection" meta={meta} filters={filters} />
       <label className="archive-check">
         <input
           name="favorites_only"
@@ -338,7 +313,7 @@ export default function CollectionPage({
           )}
         </div>
       )}
-      {hero && (
+      {hero && coverage.data && (
         <>
           <p>
             {ru
@@ -393,6 +368,7 @@ export default function CollectionPage({
             >
               <CardSurface card={item.card} />
               <h3 className="archive-item-title">{item.card.title}</h3>
+              {item.card.status === "ARCHIVED" && <CardStatus card={item.card} />}
               <p>
                 {ru ? "Экземпляров" : "Copies"}: {item.quantity}
                 {item.test_count > 0
@@ -430,13 +406,16 @@ export default function CollectionPage({
                   </label>
                 </div>
               )}
-              <FavoriteButton controls={favorites} cardId={item.card.id} />
+              <FavoriteButton controls={favorites} cardId={item.card.id} title={item.card.title} />
               {scope === "REAL" && (
                 <label className="archive-check">
                   <input
                     type="checkbox"
+                    aria-label={
+                      (ru ? "В витрину профиля · " : "Feature on profile · ") + item.card.title
+                    }
                     checked={selected.includes(item.card.id)}
-                    disabled={saving || (!selected.includes(item.card.id) && selected.length >= 3)}
+                    disabled={locked || (!selected.includes(item.card.id) && selected.length >= 3)}
                     onChange={() => toggle(item.card.id)}
                   />
                   {ru ? "В витрину профиля" : "Feature on profile"}

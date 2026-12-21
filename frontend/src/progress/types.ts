@@ -23,6 +23,7 @@ export type ProgressGoal = {
 export type ProgressDebrief = {
   match_id: string
   hero_id: number | null
+  hero_name_i18n?: ProgressText | null
   played_at: string | null
   source: ProgressSourceKind
   baseline_sample_size: number
@@ -46,6 +47,7 @@ export type ProgressDebrief = {
 }
 export type ProgressHero = {
   hero_id: number
+  hero_name_i18n?: ProgressText | null
   matches: number
   contracts_completed: number
   records: { metric: string; value: number | null }[]

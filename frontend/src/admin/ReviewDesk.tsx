@@ -1,6 +1,7 @@
 import { useAdminCopy } from "./admin-copy"
 import "./review-stage3.css"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import AdminListStatus, { type ListState } from "./AdminListStatus"
 import { AdminApiError, adminApi } from "./admin-api"
 import type {
   AdminReview,
@@ -36,7 +37,7 @@ function claimRemaining(review: AdminReview, nowMs: number) {
 }
 
 type Props = {
-  initialItems: AdminReview[]
+  onExpired: () => void
   csrf: string
   currentUserId: string
   canForceClaim: boolean
@@ -46,7 +47,7 @@ type Props = {
 }
 
 export default function ReviewDesk({
-  initialItems,
+  onExpired,
   csrf,
   currentUserId,
   canForceClaim,
@@ -123,7 +124,9 @@ export default function ReviewDesk({
     return `${minutes}:${String(tail).padStart(2, "0")}`
   }
 
-  const [items, setItems] = useState<AdminReview[]>(initialItems)
+  const [items, setItems] = useState<AdminReview[]>([])
+  const [inboxState, setInboxState] = useState<ListState>("loading")
+  const inboxRequest = useRef(0)
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
   const [status, setStatus] = useState("OPEN")
@@ -152,6 +155,8 @@ export default function ReviewDesk({
 
   const loadInbox = useCallback(
     async (nextOffset: number) => {
+      const requestId = ++inboxRequest.current
+      setInboxState("loading")
       const params = new URLSearchParams({
         status,
         mode,
@@ -169,13 +174,34 @@ export default function ReviewDesk({
       const data = await adminApi<AdminReviewListResponse>(
         `/api/admin/auto-reviews?${params.toString()}`,
         csrf,
-      )
+      ).catch((error) => {
+        if (requestId === inboxRequest.current) {
+          setInboxState("error")
+          if (error.status === 403) onExpired()
+        }
+        throw error
+      })
+      if (requestId !== inboxRequest.current) return data
+      setInboxState("ready")
       setItems(data.items)
       setTotal(data.total)
       setOffset(data.offset)
       return data
     },
-    [age, auditStatus, claim, claimant, csrf, mode, priority, query, reason, source, status],
+    [
+      age,
+      auditStatus,
+      claim,
+      claimant,
+      csrf,
+      mode,
+      onExpired,
+      priority,
+      query,
+      reason,
+      source,
+      status,
+    ],
   )
 
   const loadReview = useCallback(
@@ -195,11 +221,16 @@ export default function ReviewDesk({
     [csrf],
   )
 
-  useEffect(() => {
+  const refreshInbox = (pageOffset = 0) => {
     setLoading(true)
-    loadInbox(0)
-      .catch((reason) => setError((reason as Error).message))
+    loadInbox(pageOffset)
+      .catch((error) => {
+        if (error.status === 403) setError(error.message)
+      })
       .finally(() => setLoading(false))
+  }
+  useEffect(() => {
+    refreshInbox()
   }, [status, mode, claim, source, auditStatus, priority, age]) // text filters apply on Enter/Refresh
 
   useEffect(() => {
@@ -289,7 +320,7 @@ export default function ReviewDesk({
         body: JSON.stringify({ force }),
       })
       await refreshSelected()
-      setNotice(copy("Claim освобождён."))
+      setNotice(copy("Заявка освобождена."))
     } catch (reason) {
       setError((reason as Error).message)
     } finally {
@@ -425,7 +456,9 @@ export default function ReviewDesk({
 
       const data = await loadInbox(0)
       setNotice(
-        copy("Review закрыт. В очередь наград отправлено +{0} XP.", { 0: preview.reward_xp_total }),
+        copy("Проверка завершена. В очередь наград отправлено +{0} XP.", {
+          0: preview.reward_xp_total,
+        }),
       )
       setPreview(null)
       await reloadAll()
@@ -448,7 +481,7 @@ export default function ReviewDesk({
     const url = `${window.location.origin}/admin/reviews/${selected.id}`
     try {
       await navigator.clipboard.writeText(url)
-      setNotice(copy("Прямая ссылка на Review скопирована."))
+      setNotice(copy("Прямая ссылка на проверку скопирована."))
     } catch {
       setError(url)
     }
@@ -462,12 +495,12 @@ export default function ReviewDesk({
           <h1>{copy("Internal Review")}</h1>
           <p>
             {copy(
-              "Claim координирует работу модераторов. Финальное решение всё равно фиксируется транзакционно через ModerationService.",
+              "Возьмите заявку в работу на 10 минут, чтобы коллеги видели, кто её проверяет. Перед подтверждением проверьте решение и сумму награды.",
             )}
           </p>
         </div>
         <div className="dc-review3-summary">
-          <b>{total}</b>
+          <b>{inboxState === "ready" ? total : "—"}</b>
           <span>{copy("в текущем фильтре")}</span>
         </div>
       </header>
@@ -475,15 +508,11 @@ export default function ReviewDesk({
       <div className="dc-review3-filters">
         <input
           value={query}
-          placeholder={copy("Review ID, Match ID, Board ID, игрок")}
+          aria-label={copy("ID проверки, матча, дела или игрок")}
+          placeholder={copy("ID проверки, матча, дела или игрок")}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              setLoading(true)
-              loadInbox(0)
-                .catch((reason) => setError((reason as Error).message))
-                .finally(() => setLoading(false))
-            }
+            if (event.key === "Enter") refreshInbox()
           }}
         />
         <select
@@ -508,31 +537,31 @@ export default function ReviewDesk({
           <option value="STREET_BRAWL">{copy("STREET BRAWL")}</option>
         </select>
         <select
-          aria-label={copy("Все claims")}
+          aria-label={copy("Все назначения")}
           value={claim}
           onChange={(event) => setClaim(event.target.value)}
         >
-          <option value="ALL">{copy("Все claims")}</option>
+          <option value="ALL">{copy("Все назначения")}</option>
           <option value="FREE">{copy("Свободные")}</option>
           <option value="MINE">{copy("Мои")}</option>
           <option value="CLAIMED">{copy("В работе")}</option>
         </select>
         <select
-          aria-label={copy("Любой settlement")}
+          aria-label={copy("Все источники расчёта")}
           value={source}
           onChange={(event) => setSource(event.target.value)}
         >
-          <option value="ALL">{copy("Любой settlement")}</option>
+          <option value="ALL">{copy("Все источники расчёта")}</option>
           <option value="OVERWOLF_GEP">{copy("OVERWOLF_GEP")}</option>
           <option value="DEADLOCK_API">{copy("DEADLOCK_API")}</option>
           <option value="LEGACY">{copy("LEGACY")}</option>
         </select>
         <select
-          aria-label={copy("Любой audit")}
+          aria-label={copy("Все статусы аудита")}
           value={auditStatus}
           onChange={(event) => setAuditStatus(event.target.value)}
         >
-          <option value="ALL">{copy("Любой audit")}</option>
+          <option value="ALL">{copy("Все статусы аудита")}</option>
           <option value="NOT_REQUESTED">{copy("NOT_REQUESTED")}</option>
           <option value="PENDING">{copy("PENDING")}</option>
           <option value="CONFIRMED">{copy("CONFIRMED")}</option>
@@ -561,32 +590,28 @@ export default function ReviewDesk({
         </select>
         <input
           value={reason}
-          placeholder={copy("Причина Review")}
+          aria-label={copy("Причина проверки")}
+          placeholder={copy("Причина проверки")}
           onChange={(event) => setReason(event.target.value)}
         />
         <input
           value={claimant}
-          placeholder={copy("Модератор claim")}
+          aria-label={copy("Ответственный модератор")}
+          placeholder={copy("Ответственный модератор")}
           onChange={(event) => setClaimant(event.target.value)}
         />
-        <button
-          className="dc-ghost"
-          disabled={loading}
-          onClick={() => {
-            setLoading(true)
-            loadInbox(0)
-              .catch((reason) => setError((reason as Error).message))
-              .finally(() => setLoading(false))
-          }}
-        >
+        <button className="dc-ghost" disabled={loading} onClick={() => refreshInbox()}>
           {copy("ОБНОВИТЬ")}
         </button>
       </div>
 
       <div className={`dc-review3-layout ${selected ? "has-detail" : ""}`}>
         <aside className="dc-review3-inbox">
-          {items.length === 0 && <div className="dc-admin-empty">{copy("Очередь пуста.")}</div>}
-          {items.map((review) => {
+          <AdminListStatus state={inboxState} retry={() => refreshInbox()} />
+          {inboxState === "ready" && items.length === 0 && (
+            <div className="dc-admin-empty">{copy("Очередь пуста.")}</div>
+          )}
+          {(inboxState === "ready" ? items : []).map((review) => {
             const mine = review.claim.active && review.claim.claimed_by_user_id === currentUserId
             return (
               <button
@@ -609,7 +634,7 @@ export default function ReviewDesk({
                 </small>
                 <em className={mine ? "mine" : review.claim.active ? "claimed" : "free"}>
                   {mine
-                    ? copy("МОЙ CLAIM · {0}", { 0: claimTimeLabel(claimRemaining(review, nowMs)) })
+                    ? copy("У МЕНЯ · {0}", { 0: claimTimeLabel(claimRemaining(review, nowMs)) })
                     : review.claim.active
                       ? copy("В РАБОТЕ · {0}", {
                           0: review.claim.claimed_by?.display_name || "staff",
@@ -619,31 +644,35 @@ export default function ReviewDesk({
               </button>
             )
           })}
-          <footer className="dc-review3-pagination">
-            <button
-              className="dc-ghost"
-              disabled={offset <= 0 || loading}
-              onClick={() => void loadInbox(Math.max(0, offset - PAGE_SIZE))}
-            >
-              ←
-            </button>
-            <span>
-              {total === 0 ? 0 : offset + 1}–{Math.min(total, offset + PAGE_SIZE)} / {total}
-            </span>
-            <button
-              className="dc-ghost"
-              disabled={offset + PAGE_SIZE >= total || loading}
-              onClick={() => void loadInbox(offset + PAGE_SIZE)}
-            >
-              →
-            </button>
-          </footer>
+          {inboxState === "ready" && (
+            <footer className="dc-review3-pagination">
+              <button
+                className="dc-ghost"
+                aria-label={copy("Предыдущая страница")}
+                disabled={offset <= 0 || loading}
+                onClick={() => refreshInbox(Math.max(0, offset - PAGE_SIZE))}
+              >
+                ←
+              </button>
+              <span>
+                {total === 0 ? 0 : offset + 1}–{Math.min(total, offset + PAGE_SIZE)} / {total}
+              </span>
+              <button
+                className="dc-ghost"
+                aria-label={copy("Следующая страница")}
+                disabled={offset + PAGE_SIZE >= total || loading}
+                onClick={() => refreshInbox(offset + PAGE_SIZE)}
+              >
+                →
+              </button>
+            </footer>
+          )}
         </aside>
 
         <main className="dc-review3-detail">
           {!selected ? (
             <div className="dc-admin-empty">
-              {copy("Выберите Review слева или откройте прямую ссылку /admin/reviews/<id>.")}
+              {copy("Выберите проверку в очереди или откройте ссылку /admin/reviews/<id>.")}
             </div>
           ) : (
             <>
@@ -713,7 +742,7 @@ export default function ReviewDesk({
                         disabled={loading}
                         onClick={() => void releaseSelected(true)}
                       >
-                        {copy("СНЯТЬ CLAIM")}
+                        {copy("СНЯТЬ НАЗНАЧЕНИЕ")}
                       </button>
                     </>
                   )}
@@ -723,7 +752,7 @@ export default function ReviewDesk({
               <div className="dc-review3-claimbar">
                 <span className={isMine ? "mine" : selected.claim.active ? "claimed" : "free"}>
                   {isMine
-                    ? copy("МОЙ CLAIM · осталось {0}", {
+                    ? copy("У МЕНЯ · осталось {0}", {
                         0: claimTimeLabel(claimRemaining(selected, nowMs)),
                       })
                     : selectedClaimActive
@@ -793,7 +822,7 @@ export default function ReviewDesk({
               </div>
 
               <section className="dc-review3-reasons">
-                <h3>{copy("Почему создан Review")}</h3>
+                <h3>{copy("Почему нужна проверка")}</h3>
                 {selected.reasons.length ? (
                   selected.reasons.map((reason, index) => (
                     <div key={`${reason.option_id}-${index}`}>
@@ -810,7 +839,7 @@ export default function ReviewDesk({
                 <div className="dc-review3-contract-head">
                   <span>{copy("Контракт / требовалось")}</span>
                   <span>{copy("Получено")}</span>
-                  <span>{copy("Capability / источник")}</span>
+                  <span>{copy("Показатель / источник")}</span>
                   <span>{copy("Решение")}</span>
                 </div>
                 {selected.contracts.map((contract) => (
@@ -924,7 +953,7 @@ export default function ReviewDesk({
                     {contract.evaluations.length > 0 && (
                       <details>
                         <summary>
-                          {copy("Предыдущие Evaluation · ")}
+                          {copy("Предыдущие оценки · ")}
                           {contract.evaluations.length}
                         </summary>
                         <div className="dc-review3-evaluations">
@@ -1026,7 +1055,7 @@ export default function ReviewDesk({
                     <span>
                       {copy("Board → ")}
                       {preview.board_status_after}
-                      {preview.resume_discovery ? copy(" · discovery будет возобновлён") : ""}
+                      {preview.resume_discovery ? copy(" · поиск матча возобновится") : ""}
                     </span>
                     <button
                       className="dc-primary"
@@ -1042,7 +1071,7 @@ export default function ReviewDesk({
               {selected.history.length > 0 && (
                 <details className="dc-review3-history">
                   <summary>
-                    {copy("История Review · ")}
+                    {copy("История проверки · ")}
                     {selected.history.length}
                   </summary>
                   <div>

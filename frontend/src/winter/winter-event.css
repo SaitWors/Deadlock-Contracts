@@ -156,7 +156,7 @@
 .winter-event .btn-ghost,.winter-event .btn-primary {min-height:44px;font-size:13px;padding:6px 12px}
 .winter-event .btn-ghost {color:#ebf3ee;border-color:#789396;background:#122229a8}
 .winter-event .btn-primary {background:var(--gold);color:#281905}
-.winter-pool {grid-column:2}
+.winter-pool {grid-column:2;scroll-margin-top:7rem}
 .winter-pool ul {list-style:none;padding:0}
 .winter-pool li {display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid #35444a}
 @media(max-width:980px) {

@@ -19,30 +19,21 @@
   margin: 0 0 10px;
   color: var(--ns-text);
 }
-:root .ns-private .dc-contract-dossier .dc-board-intro {
+html[data-theme] .ns-private .dc-contract-dossier .dc-page-head .dc-board-intro {
   font: 400 16px/1.5 var(--font-body);
-  color: var(--ns-muted);
+  color: var(--ns-text);
   max-width: 70ch;
   margin: 0;
 }
 :root .ns-private .dc-contract-dossier .dc-board-rules {
-  margin-top: 8px;
+  margin: 0 0 12px;
   font: 400 14px/1.6 var(--font-body);
-  color: var(--ns-muted);
+  color: var(--ns-text);
 }
-:root .ns-private .dc-contract-dossier .dc-board-rules summary {
-  cursor: pointer;
-  color: var(--ns-accent);
-  width: fit-content;
-  padding-block: 6px;
-  text-underline-offset: 4px;
-}
-:root .ns-private .dc-contract-dossier .dc-board-rules summary:hover {
-  text-decoration: underline;
-}
-:root .ns-private .dc-contract-dossier .dc-board-rules p {
-  max-width: 75ch;
-  margin: 8px 0 0;
+:root .ns-private .dc-contract-dossier .dc-board-rules strong {
+  display: inline-block;
+  margin-right: 8px;
+  font-weight: 650;
 }
 /* One calm status, with provenance available on demand on both case views. */
 :root .ns-private .dc-verification-context {
@@ -137,10 +128,7 @@
   font-size: 14px !important;
 }
 :root .ns-private .dc-contract-dossier .dc-v3-mode-tabs button small {
-  font-size: 11px !important;
-}
-:root .ns-private .dc-contract-dossier .dc-v3-mode-tabs button.active small {
-  color: var(--ns-paper-muted) !important;
+  font-size: 12px !important;
 }
 :root .ns-private .dc-contract-dossier .dc-motion-reroll {
   min-width: 176px;
@@ -296,7 +284,7 @@
   margin-top: auto;
   padding-top: 4px;
   color: var(--ns-muted);
-  font: 500 11px/1.5 var(--font-body);
+  font: 500 13px/1.5 var(--font-body);
 }
 :root .ns-private .dc-contract-dossier .dc-contract-foot {
   border-top: 1px solid var(--ns-line) !important;

@@ -1,8 +1,40 @@
 import Icon from "../icons/Icon"
-import { useState, type ReactNode } from "react"
+import { useState, type CSSProperties, type ReactNode } from "react"
+import { useLanguage } from "../i18n"
 import { CARD_RANK_COLORS } from "./card-palette"
 import { RANKS, type Card } from "./types"
 import "./card-preview.css"
+
+function Artwork({ src, eager, style }: { src: string; eager: boolean; style: CSSProperties }) {
+  const ru = useLanguage().language === "ru"
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading")
+  return (
+    <>
+      {state !== "error" && (
+        <img
+          src={src}
+          alt=""
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          onLoad={() => setState("ready")}
+          onError={() => setState("error")}
+          style={style}
+        />
+      )}
+      {state !== "ready" && (
+        <span className="archive-art-placeholder" aria-busy={state === "loading"}>
+          {state === "loading"
+            ? ru
+              ? "Загрузка…"
+              : "Loading…"
+            : ru
+              ? "Иллюстрация недоступна"
+              : "Artwork unavailable"}
+        </span>
+      )}
+    </>
+  )
+}
 
 export default function CardPreview({
   card,
@@ -17,8 +49,7 @@ export default function CardPreview({
   preloadArtwork?: boolean
 }) {
   const base = card.rank === "EX" || card.category === "BASE"
-  const [failedImage, setFailedImage] = useState<string | null>(null)
-  const image = card.image_url && card.image_url !== failedImage ? card.image_url : null
+  const image = card.image_url
   const tier = base ? 9 : RANKS.indexOf(card.rank as (typeof RANKS)[number])
   const releasePoster =
     card.release_poster === true &&
@@ -41,12 +72,10 @@ export default function CardPreview({
     >
       <div className="archive-card-art">
         {image ? (
-          <img
+          <Artwork
+            key={image}
             src={image}
-            alt=""
-            loading={preloadArtwork ? "eager" : "lazy"}
-            decoding="async"
-            onError={() => setFailedImage(image)}
+            eager={preloadArtwork}
             style={{
               objectFit: releasePoster || preserveArtwork ? "contain" : undefined,
               objectPosition: preserveArtwork ? "50% 50%" : `${card.crop_x}% ${card.crop_y}%`,

@@ -1,3 +1,4 @@
+import CardFilters, { useCardFilters } from "./CardFilters"
 import { useRef, useState } from "react"
 import { request, useResource } from "../community/api"
 import { useLanguage } from "../i18n"
@@ -42,7 +43,8 @@ export default function ArchivePage({
     setView(next)
   }
   const [revision, setRevision] = useState(0)
-  const meta = useResource<Meta>("/api/archive/meta")
+  // The account-scoped metadata is language neutral. Remounting the editor would lose its draft.
+  const meta = useResource<Meta>("/api/archive/meta", { reloadOnLanguageChange: false })
   const account = accountKey || meta.data?.account_key || ""
   const favorites = useFavorites(csrf, account, "REAL")
   const changed = () => {
@@ -174,11 +176,8 @@ export default function ArchivePage({
 function PlayerCardStudio({ csrf, meta }: { csrf: string; meta: Meta }) {
   const { language } = useLanguage()
   const ru = language === "ru"
-  const [hero, setHero] = useState("")
-  const [rank, setRank] = useState("")
-  const [query, setQuery] = useState("")
-  const [search, setSearch] = useState("")
-  const [offset, setOffset] = useState(0)
+  const filters = useCardFilters()
+  const { hero, rank, search, offset, setOffset } = filters
   const [editing, setEditing] = useState<Card | "new" | null>(null)
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
@@ -264,11 +263,7 @@ function PlayerCardStudio({ csrf, meta }: { csrf: string; meta: Meta }) {
           onCancel={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)
-            setHero("")
-            setRank("")
-            setQuery("")
-            setSearch("")
-            setOffset(0)
+            filters.reset()
             cards.reload()
             setNotice(
               ru
@@ -296,61 +291,7 @@ function PlayerCardStudio({ csrf, meta }: { csrf: string; meta: Meta }) {
               {ru ? "+ Создать карточку" : "+ Create card"}
             </button>
           </div>
-          <form
-            className="archive-filters"
-            onSubmit={(event) => {
-              event.preventDefault()
-              setSearch(query)
-              setOffset(0)
-            }}
-          >
-            <label>
-              {ru ? "Герой" : "Hero"}
-              <select
-                value={hero}
-                disabled={busy}
-                onChange={(event) => {
-                  setHero(event.target.value)
-                  setOffset(0)
-                }}
-              >
-                <option value="">{ru ? "Все герои" : "All heroes"}</option>
-                {[...meta.heroes, ...(meta.bases || [])].map((item) => (
-                  <option key={item.key} value={item.key}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {ru ? "Ранг" : "Rank"}
-              <select
-                value={rank}
-                disabled={busy}
-                onChange={(event) => {
-                  setRank(event.target.value)
-                  setOffset(0)
-                }}
-              >
-                <option value="">{ru ? "Все ранги" : "All ranks"}</option>
-                {meta.ranks.map((item) => (
-                  <option key={item}>{item}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {ru ? "Название или автор" : "Title or artist"}
-              <input
-                value={query}
-                disabled={busy}
-                maxLength={80}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-            <button type="submit" disabled={busy}>
-              {ru ? "Найти" : "Search"}
-            </button>
-          </form>
+          <CardFilters mode="studio" meta={meta} filters={filters} disabled={busy} />
           {cards.loading ? (
             <p role="status">{ru ? "Загружаем карточки…" : "Loading cards…"}</p>
           ) : cards.data?.items.length ? (

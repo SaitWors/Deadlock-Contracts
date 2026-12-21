@@ -1836,10 +1836,81 @@ test("changing archive account aborts the old purchase and preserves its recover
   await api.act(async () => root.unmount())
 })
 
+test("collection, catalogue and studio keep submit next to title and reset paging when filters change", async () => {
+  const urls = []
+  const { api, doc, w } = runtime(async (url) => {
+    urls.push(new URL(url, "https://qa.invalid"))
+    if (url.includes("/meta")) return response(meta)
+    if (url.includes("/showcase")) return response({ card_ids: [], revision: 0, is_public: false })
+    return response({ items: [], total: 25 })
+  }, "en")
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "archive", { csrf: "csrf" })
+  })
+  for (const [label, endpoint] of [
+    ["My collection", "inventory"],
+    ["All collection", "catalog"],
+    ["Card studio", "cards"],
+  ]) {
+    await api.act(async () => button(doc, label).click())
+    const form = doc.querySelector(".archive-filters")
+    const input = form.querySelector("input")
+    assert.equal(input.parentElement.nextElementSibling, button(form, "Search"))
+    assert.equal(form.querySelector('input[type="checkbox"]'), null)
+    const latest = () =>
+      urls.findLast((url) => url.pathname === "/api/archive/" + endpoint).searchParams
+    await api.act(async () => button(doc.querySelector(".archive-pager"), "Next").click())
+    assert.equal(latest().get("offset"), "18")
+    await api.act(async () => {
+      Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(
+        input,
+        "Ice & Snow",
+      )
+      input.dispatchEvent(new w.Event("input", { bubbles: true }))
+    })
+    assert.ok(!latest().get("q"))
+    await api.act(async () => button(form, "Search").click())
+    assert.equal(latest().get("offset"), "0")
+    assert.equal(latest().get("q"), "Ice & Snow")
+    if (endpoint !== "cards") {
+      await api.act(async () => form.nextElementSibling.querySelector("input").click())
+      assert.equal(latest().get("winter"), "true")
+    }
+  }
+  await api.act(async () => root.unmount())
+})
+
+test("a loaded illustration removes its placeholder and an unavailable one gets its own label", async () => {
+  const { api, doc, w } = runtime(async () => response({}), "en")
+  let root
+  const props = { card, meta, csrf: "test", onSaved() {}, onCancel() {} }
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "studio", props)
+  })
+  const art = doc.querySelector(".archive-card-art")
+  assert.ok(art.querySelector('[aria-busy="true"]'))
+  await api.act(async () => art.querySelector("img").dispatchEvent(new w.Event("load")))
+  assert.equal(art.querySelector(".archive-art-placeholder"), null)
+  await api.act(async () =>
+    root.rerender({ ...props, card: { ...card, image_url: "/changed.webp" } }),
+  )
+  assert.ok(art.querySelector('[aria-busy="true"]'))
+  await api.act(async () => art.querySelector("img").dispatchEvent(new w.Event("error")))
+  assert.equal(art.querySelector("img"), null)
+  assert.match(art.textContent, /Artwork unavailable/)
+  await api.act(async () => root.unmount())
+})
+
 test("collection limits the showcase to three owned designs and preserves its revision", async () => {
   const writes = []
   const items = [1, 2, 3, 4].map((i) => ({
-    card: { ...card, id: `card-${i}`, title: `Card ${i}`, status: "PUBLISHED" },
+    card: {
+      ...card,
+      id: `card-${i}`,
+      title: `Card ${i}`,
+      status: i === 4 ? "ARCHIVED" : "PUBLISHED",
+    },
     quantity: 1,
     test_count: 0,
     recycle: null,
@@ -1847,13 +1918,17 @@ test("collection limits the showcase to three owned designs and preserves its re
   const { api, doc } = runtime(async (url, init = {}) => {
     if (init.method === "PUT") {
       writes.push(JSON.parse(init.body))
-      return response({ ...writes[0], revision: 4, profile_public: false })
+      return response({ ...writes.at(-1), revision: 3 + writes.length, profile_public: false })
     }
     if (url.includes("/meta")) return response(meta)
     if (url.includes("/wallet")) return response(wallet)
     if (url.includes("/showcase"))
       return response({ card_ids: [], is_public: false, revision: 3, profile_public: false })
     if (url.includes("/inventory?")) return response({ items, total: 4 })
+    if (url.includes("/inventory/coverage"))
+      return response({ items: [{ hero: "abrams", rank: "S", count: 4 }] })
+    if (url.includes("/souls/collection"))
+      return response({ published_owned: 3, total: 10, ranks: {}, designs: {}, duplicates: 0 })
     return response({ items: [], total: 0 })
   })
   let root
@@ -1866,6 +1941,19 @@ test("collection limits the showcase to three owned designs and preserves its re
   })
   const checks = [...doc.querySelectorAll(".archive-grid input[type=checkbox]")]
   assert.equal(checks.length, 4)
+  assert.equal(doc.querySelector(".archive-collection-count strong").textContent, "4")
+  assert.match(
+    doc.querySelector(".archive-collection-overview").textContent,
+    /3 \/ 10.*снятые с публикации/,
+  )
+  assert.equal(doc.querySelector(".archive-status").textContent, "Снята с публикации")
+  assert.match(checks[0].getAttribute("aria-label"), /Card 1/)
+  assert.match(doc.querySelector(".archive-favorite").getAttribute("aria-label"), /Card 1/)
+  const save = button(doc, "Сохранить витрину")
+  const clear = button(doc, "Снять все отметки")
+  assert.ok(save.disabled && clear.disabled)
+  assert.equal(clear.nextElementSibling, save)
+  assert.ok(save.classList.contains("archive-primary"))
   for (let i = 0; i < 3; i++) await api.act(async () => checks[i].click())
   assert.equal(checks[3].disabled, true)
   assert.equal(button(doc, "Обменять один дубль"), undefined)
@@ -1873,6 +1961,58 @@ test("collection limits the showcase to three owned designs and preserves its re
   assert.equal(writes[0].revision, 3)
   assert.deepEqual(writes[0].card_ids, ["card-1", "card-2", "card-3"])
   assert.equal(writes[0].is_public, false)
+  assert.ok(save.disabled)
+  await api.act(async () => clear.click())
+  assert.equal(writes.length, 1)
+  assert.ok(checks.every((input) => !input.checked))
+  assert.match(doc.querySelector(".archive-showcase-settings summary").textContent, /Не сохранено/)
+  assert.ok(clear.disabled)
+  await api.act(async () => save.click())
+  assert.deepEqual(writes[1], { revision: 4, is_public: false, card_ids: [] })
+  await api.act(async () => root.unmount())
+})
+
+test("a showcase draft survives changing languages, and a conflict lets the user reload the saved selection", async () => {
+  const writes = []
+  let resolveShowcase
+  const { api, doc, w } = runtime((url, init) => {
+    if (url.includes("/meta")) return Promise.resolve(response(meta))
+    if (url.includes("/showcase")) {
+      if (init.method === "PUT") {
+        writes.push(JSON.parse(init.body))
+        return Promise.resolve({
+          ok: false,
+          status: 409,
+          json: async () => ({ detail: "Conflict" }),
+        })
+      }
+      return new Promise((resolve) => (resolveShowcase = resolve))
+    }
+    return Promise.resolve(response({ items: [], total: 0 }))
+  })
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "archive", { csrf: "csrf" })
+  })
+  const summary = () => doc.querySelector(".archive-showcase-settings summary").textContent
+  assert.doesNotMatch(summary(), /0 \/ 3/)
+  const loaded = { card_ids: ["card-1"], is_public: true, revision: 3, profile_public: true }
+  await api.act(async () => resolveShowcase(response(loaded)))
+  await api.act(async () => button(doc, "Снять все отметки").click())
+  await api.act(async () => {
+    w.localStorage.setItem("dc.ui.language", "en")
+    w.dispatchEvent(new w.StorageEvent("storage", { key: "dc.ui.language" }))
+  })
+  assert.match(summary(), /0 \/ 3.*Unsaved/)
+  await api.act(async () => button(doc, "Save showcase").click())
+  assert.deepEqual(writes, [{ revision: 3, is_public: true, card_ids: [] }])
+  assert.match(summary(), /Unsaved/)
+  assert.match(doc.querySelector(".archive-showcase-settings [role=alert]").textContent, /Conflict/)
+  await api.act(async () => button(doc, "Reload saved showcase").click())
+  await api.act(async () => resolveShowcase(response({ ...loaded, revision: 4 })))
+  assert.match(summary(), /1 \/ 3/)
+  assert.doesNotMatch(summary(), /Unsaved/)
+  assert.equal(writes.length, 1)
   await api.act(async () => root.unmount())
 })
 
@@ -2066,7 +2206,7 @@ test("players can open the studio and submit or withdraw their own designs", asy
   assert.equal(doc.querySelector("script"), null)
   assert.ok(calls.some(({ url }) => url.startsWith("/api/archive/cards?mine=true")))
   await api.act(async () => button(doc, "Create card").click())
-  assert.ok(button(doc, "Save draft"))
+  assert.equal(button(doc, "Back without saving").nextElementSibling, button(doc, "Save draft"))
   await api.act(async () => button(doc, "Back").click())
   await api.act(async () => {
     button(doc, "Submit").click()

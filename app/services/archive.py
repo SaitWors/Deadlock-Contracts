@@ -13,21 +13,12 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import func, select
 
 from ..models import ArchiveCard, ArchiveCipher, ArchiveLedger, AuditLog, User, utcnow
+from .hero_catalog import HEROES
 
 RANKS = ("F", "E", "D", "C", "B", "A", "S", "SS", "SSS")
 HERO_RANKS = RANKS
 CATALOG_RANKS = (*HERO_RANKS, "EX")
 BASES = {"HIDDEN_KING": "Тайный король / Hidden King", "ARCHMOTHER": "Архиматерь / Archmother"}
-# Roster snapshot: https://deadlock-api.com/heroes, 2026-09-08, plus the six
-# City Never Sleeps posters: https://www.playdeadlock.com/cityneversleeps.
-# These are catalogue keys, deliberately not Valve numeric hero IDs.
-HEROES = {name.lower().replace(" & ", "-").replace(" ", "-"): name for name in (
-    "Abrams", "Apollo", "Baba", "Bebop", "Billy", "Calico", "Celeste", "Deadman Danny", "Drifter", "Dynamo",
-    "Graves", "Grey Talon", "Haze", "Holliday", "Infernus", "Ivy", "Kelvin", "Lady Geist",
-    "Lash", "McGinnis", "Mina", "Mirage", "Mo & Krill", "Nurse Harrow", "Paige", "Paradox", "Pocket",
-    "Rat King", "Rem", "Seven", "Shiv", "Silver", "Sinclair", "Solomon", "The Doorman", "Venator", "Victor",
-    "Vindicta", "Violet", "Viscous", "Vyper", "Warden", "Wraith", "Yamato",
-)}
 MAX_IMAGE_BYTES = 300_000
 MAX_BALANCE = 1_000_000_000
 ECONOMY_SCOPES = ("REAL", "SANDBOX")
