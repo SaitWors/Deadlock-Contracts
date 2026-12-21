@@ -263,11 +263,11 @@ export default function CardStudio({
             </label>
           )}
           <div className="archive-actions">
-            <button className="archive-primary" type="submit">
-              {busy ? "…" : ru ? "Сохранить черновик" : "Save draft"}
-            </button>
             <button type="button" onClick={onCancel}>
-              {ru ? "Назад" : "Back"}
+              {ru ? "Назад без сохранения" : "Back without saving"}
+            </button>
+            <button className="archive-primary" type="submit">
+              {busy ? (ru ? "Обработка…" : "Working…") : ru ? "Сохранить черновик" : "Save draft"}
             </button>
           </div>
         </fieldset>

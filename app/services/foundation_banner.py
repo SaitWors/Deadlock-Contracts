@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..config import settings
 from ..foundation_banner_models import FoundationBanner
 from ..models import ArchiveCard, ArchiveItem, Match, MatchParticipant, User, utcnow
-from .archive import HEROES, aware
+from .archive import aware
+from .hero_catalog import HERO_KEYS, HEROES
 from .personal_progress import RECENT_MATCH_LIMIT, group_hero_matches
 from .providers import DeadlockApiProvider, ProviderError, ProviderRateLimited
 
@@ -26,19 +27,6 @@ STALE_TTL = timedelta(days=30)
 REFRESH_LEASE = timedelta(seconds=max(120, 6 * settings.request_timeout_seconds))
 REFRESH_SLOTS = BoundedSemaphore(2)
 MIN_MATCHES = 5
-
-# IDs from https://api.deadlock-api.com/v1/assets/heroes, joined to the existing archive roster.
-# Catalogue keys describe the design subject and are independent of internal Valve class names.
-HERO_KEYS = {
-    1: "infernus", 2: "seven", 3: "vindicta", 4: "lady-geist", 6: "abrams", 7: "wraith",
-    8: "mcginnis", 10: "paradox", 11: "dynamo", 12: "kelvin", 13: "haze", 14: "holliday",
-    15: "bebop", 16: "calico", 17: "grey-talon", 18: "mo-krill", 19: "shiv", 20: "ivy",
-    25: "warden", 27: "yamato", 31: "lash", 35: "viscous", 50: "pocket", 52: "mirage",
-    58: "vyper", 60: "sinclair", 63: "mina", 64: "drifter", 65: "venator", 66: "victor",
-    67: "paige", 69: "the-doorman", 72: "billy", 76: "graves", 77: "apollo", 78: "deadman-danny",
-    79: "rem", 80: "silver", 81: "celeste", 84: "rat-king", 85: "solomon", 86: "violet",
-    87: "nurse-harrow", 88: "baba",
-}
 
 
 def most_played_hero(rows: list[dict[str, int]], minimum: int = MIN_MATCHES) -> int | None:

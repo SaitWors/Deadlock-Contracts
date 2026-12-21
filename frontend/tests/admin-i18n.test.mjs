@@ -183,6 +183,7 @@ test("announcement language changes preserve the draft and submit untranslated A
       setNotice() {},
     })
   })
+  await api.act(async () => button(doc, "СОЗДАТЬ УВЕДОМЛЕНИЕ").click())
   await api.act(async () => {
     input(w, field(doc, "Заголовок RU"), "Черновик сохраняется")
     input(w, field(doc, "Текст RU"), "Текст без изменений")
@@ -199,6 +200,50 @@ test("announcement language changes preserve the draft and submit untranslated A
   assert.equal(submitted.presentation, "MODAL")
   assert.deepEqual(submitted.surfaces, ["SITE_DASHBOARD"])
   assert.deepEqual(submitted.audiences, ["STAFF"])
+  await api.act(async () => root.unmount())
+})
+
+test("announcement counts wait for success, and cancelling the focused editor never submits", async () => {
+  let finish
+  const requests = []
+  const { w, doc, api } = runtime((url, init) => {
+    requests.push(init.method || "GET")
+    return new Promise((resolve) => {
+      finish = resolve
+    })
+  })
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "announcements", {
+      csrf: "csrf",
+      permissions: ["*"],
+      setError: assert.fail,
+      setNotice() {},
+    })
+  })
+  const listBox = doc.querySelector(".dc-announcement-admin__list")
+  const counters = doc.querySelector(".dc-announcement-admin__counters")
+  assert.doesNotMatch(listBox.textContent, /0 записей|Ничего не найдено/)
+  assert.doesNotMatch(counters.textContent, /0/)
+  assert.ok(listBox.querySelector('[role="status"]'))
+  await api.act(async () => finish(response({ ...list, phase_counts: { EXPIRED: 3 } })))
+  assert.match(counters.textContent, /Истекло3/)
+  assert.match(listBox.textContent, /Ничего не найдено/)
+  const toggle = button(doc, "СОЗДАТЬ УВЕДОМЛЕНИЕ")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  await api.act(async () => toggle.click())
+  const editor = doc.getElementById(toggle.getAttribute("aria-controls"))
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  assert.ok(editor.contains(doc.activeElement))
+  await api.act(async () => input(w, field(doc, "Заголовок RU"), "Draft"))
+  w.confirm = () => false
+  await api.act(async () => button(editor, "Закрыть редактор").click())
+  assert.equal(field(doc, "Заголовок RU").value, "Draft")
+  w.confirm = () => true
+  await api.act(async () => button(editor, "Закрыть редактор").click())
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(doc.activeElement, toggle)
+  assert.deepEqual(requests, ["GET"])
   await api.act(async () => root.unmount())
 })
 
@@ -247,7 +292,7 @@ test("review language changes retain queue filters and their API codes", async (
   let root
   await api.act(async () => {
     root = api.mount(doc.getElementById("mount"), "reviews", {
-      initialItems: [],
+      onExpired: assert.fail,
       csrf: "csrf",
       currentUserId: "moderator",
       canForceClaim: false,
@@ -256,6 +301,11 @@ test("review language changes retain queue filters and their API codes", async (
       reloadAll: async () => {},
     })
   })
+  assert.doesNotMatch(
+    doc.querySelector(".dc-review3-filters").textContent,
+    /claims|settlement|audit/,
+  )
+  assert.ok(doc.querySelector('input[placeholder="Причина проверки"]'))
   await api.act(async () => input(w, doc.querySelectorAll("select")[1], "RANKED"))
   await api.act(async () => doc.getElementById("switch-language").click())
   assert.equal(doc.querySelectorAll("select")[1].value, "RANKED")
@@ -339,6 +389,8 @@ test("the admin console keeps all 20 sections and the selected user filter when 
   assert.equal(doc.querySelector(".dc-admin-mobile-section select").value, "users")
   assert.equal(doc.querySelector(".dc-admin-filterbar input").value, "Mandarin")
   assert.equal(doc.querySelector(".dc-admin-filterbar select").value, "MODERATOR")
+  assert.equal(doc.querySelector("select[aria-label='Player role']").value, "MODERATOR")
+  assert.equal(doc.querySelectorAll(".dc-player-filters select[aria-label]").length, 5)
   assert.deepEqual(sections(), expectedSections)
   assert.equal(doc.querySelectorAll(".dc-admin-tabs button").length, 20)
   assert.ok(button(doc, "Souls Economy"))
@@ -422,6 +474,278 @@ const mountRelayConsole = ({ doc, api }) =>
     setNotice() {},
     reloadAll: async () => {},
   })
+
+test("TOTP status stays in the console, translates in place, expires and can be dismissed", async () => {
+  const view = runtime(async (url) => {
+    if (url === "/api/admin/auth/status") return response(relayAuth("ADMIN", ["users.read"], false))
+    if (url === "/api/admin/auth/totp") return response(relayAuth("ADMIN", ["users.read"]))
+    return response(list)
+  })
+  const { w, doc, api } = view
+  const globalNotices = []
+  let expire
+  const timeout = w.setTimeout
+  w.setTimeout = (callback, delay) => {
+    if (delay >= 3000 && delay <= 10000) expire = callback
+    else return timeout(callback, delay)
+  }
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "console", {
+      csrf: "csrf",
+      setError: assert.fail,
+      setNotice: (value) => globalNotices.push(value),
+      reloadAll: async () => {},
+    })
+  })
+  const unlock = async () => {
+    await api.act(async () =>
+      input(w, doc.querySelector('[autocomplete="one-time-code"]'), "123456"),
+    )
+    await api.act(async () => doc.querySelector(".dc-admin-unlock button.dc-primary").click())
+  }
+  await unlock()
+  const status = () => doc.querySelector(".dc-admin-session-notice")
+  assert.equal(globalNotices.length, 0)
+  assert.match(status().textContent, /30 мин/)
+  await api.act(async () => doc.getElementById("switch-language").click())
+  assert.match(status().textContent, /30 minutes/)
+  await api.act(async () => expire())
+  assert.equal(status(), null)
+  await api.act(async () => doc.querySelector(".dc-admin-session button").click())
+  await unlock()
+  await api.act(async () => status().querySelector("button").click())
+  assert.equal(status(), null)
+  await api.act(async () => root.unmount())
+})
+
+test("admin list sections show empty only after success and support failed requests and retry", async () => {
+  let finish
+  const view = runtime(async (url) => {
+    if (url === "/api/admin/auth/status") return response(relayAuth("OWNER", ["*"]))
+    if (url.startsWith("/api/admin/auto-reviews?")) return response(list)
+    return new Promise((resolve) => {
+      finish = resolve
+    })
+  }, "/admin/reviews")
+  const { doc, api } = view
+  let root
+  await api.act(async () => {
+    root = mountRelayConsole(view)
+  })
+  const tabs = doc.querySelector(".dc-admin-tabs")
+  for (const label of [
+    "Игроки",
+    "Матчи",
+    "Дела",
+    "Companion",
+    "Контракты",
+    "Задачи",
+    "Исходящие события",
+    "Аудит",
+  ]) {
+    await api.act(async () => button(tabs, label).click())
+    assert.equal(button(tabs, label).getAttribute("aria-current"), "page")
+    assert.doesNotMatch(doc.body.textContent, /Нет записей|0\s+найдено|0\s+событий/)
+    assert.ok(doc.querySelector('[role="status"]'))
+    await api.act(async () =>
+      finish({ ok: false, status: 503, json: async () => ({ detail: "Test error" }) }),
+    )
+    assert.ok(doc.querySelector('[role="alert"]'))
+    assert.doesNotMatch(doc.body.textContent, /Нет записей|0\s+найдено|0\s+событий/)
+    await api.act(async () => button(doc, "Повторить").click())
+    await api.act(async () => finish(response({ ...list, version_counts: {} })))
+    assert.match(doc.body.textContent, /Нет записей по выбранным фильтрам/)
+  }
+  await api.act(async () => root.unmount())
+})
+
+test("older player searches cannot overwrite a newer result", async () => {
+  const responses = []
+  const view = runtime(async (url) =>
+    url === "/api/admin/auth/status"
+      ? response(relayAuth("ADMIN", ["users.read"]))
+      : new Promise((resolve) => responses.push(resolve)),
+  )
+  const { w, doc, api } = view
+  let root
+  await api.act(async () => {
+    root = mountRelayConsole(view)
+  })
+  await api.act(async () => input(w, doc.querySelector(".dc-admin-filterbar input"), "Test"))
+  await api.act(async () => responses[1](response({ ...list, total: 12 })))
+  await api.act(async () => responses[0](response(list)))
+  assert.match(doc.querySelector(".dc-admin-filterbar").textContent, /12\s+найдено/)
+  await api.act(async () => root.unmount())
+})
+
+test("the review queue loads once per filter, retries locally, and locks when elevation expires", async () => {
+  const inbox = []
+  const errors = []
+  const { doc, api } = runtime(async (url) => {
+    if (url === "/api/admin/auth/status") return response(relayAuth("MODERATOR", ["reviews.read"]))
+    return new Promise((resolve) => inbox.push(resolve))
+  }, "/admin/reviews")
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "console", {
+      csrf: "csrf",
+      setError: (message) => errors.push(message),
+      setNotice() {},
+      reloadAll: async () => {},
+    })
+  })
+  assert.equal(inbox.length, 1)
+  assert.ok(doc.querySelector(".dc-review3-inbox [role=status]"))
+  assert.doesNotMatch(doc.body.textContent, /Очередь пуста/)
+  const fail = (status) => ({ ok: false, status, json: async () => ({ detail: "Expired" }) })
+  await api.act(async () => inbox[0](fail(503)))
+  assert.equal(errors.length, 0)
+  assert.ok(doc.querySelector(".dc-review3-inbox [role=alert]"))
+  await api.act(async () => button(doc, "Повторить").click())
+  await api.act(async () => inbox[1](fail(403)))
+  assert.ok(doc.querySelector(".dc-admin-unlock"))
+  await api.act(async () => root.unmount())
+})
+
+test("access decisions explain the effect for the chosen player and dispatch only with confirmation", async () => {
+  const profile = { sample_size: 0, confidence: "LOW", metrics: {} }
+  const player = {
+    id: "player-1",
+    display_name: "Test Pilot",
+    steam_id64: "76561198000000099",
+    badges: [],
+    status: "ACTIVE",
+    access_role: "PLAYER",
+    companion: { paired: true },
+  }
+  const writes = []
+  const view = runtime(async (url, init) => {
+    if (url === "/api/admin/auth/status")
+      return response({ ...relayAuth("OWNER", ["users.read"]), can_manage_roles: true })
+    if (url.startsWith("/api/admin/users?")) return response({ items: [player], total: 1 })
+    if (url.endsWith("/contract-relay")) return response({ connection: null })
+    if (init.method === "POST") {
+      writes.push({
+        url,
+        csrf: init.headers.get("X-CSRF-Token"),
+        body: init.body && JSON.parse(init.body),
+      })
+      return response({ ok: true })
+    }
+    return response({
+      user: player,
+      boards: [],
+      matches: [],
+      rewards: [],
+      sessions: [],
+      events: [],
+      audit: [],
+      adaptive_profiles: { STANDARD: profile, RANKED: profile, STREET_BRAWL: profile },
+    })
+  })
+  const { w, doc, api } = view
+  let root
+  await api.act(async () => {
+    root = mountRelayConsole(view)
+  })
+  await api.act(async () => button(doc, player.display_name).click())
+  let confirmed = false
+  let question
+  w.prompt = () => "manual restriction"
+  w.confirm = (text) => {
+    question = text
+    return confirmed
+  }
+  for (const [label, expected, endpoint] of [
+    ["Отозвать Companion", /привязать заново/, "revoke-companion"],
+    ["Завершить сессии", /заново войти/, "terminate-sessions"],
+    ["Приостановить", /Companion и Telegram/, "status"],
+  ]) {
+    const action = button(doc.querySelector(".dc-admin-user-actions"), label)
+    assert.ok(action.classList.contains("dc-danger"))
+    confirmed = false
+    await api.act(async () => action.click())
+    assert.equal(writes.length, 0)
+    assert.match(question, expected)
+    assert.ok(question.includes(player.display_name) && question.includes(player.steam_id64))
+    confirmed = true
+    await api.act(async () => action.click())
+    assert.equal(writes.length, 1)
+    assert.deepEqual(writes.pop(), {
+      url: `/api/admin/users/${player.id}/${endpoint}`,
+      csrf: "relay-csrf",
+      body:
+        endpoint === "status" ? { status: "SUSPENDED", reason: "manual restriction" } : undefined,
+    })
+  }
+  await api.act(async () => root.unmount())
+})
+
+test("moderation confirms the exact card, action and note before writing the current revision", async () => {
+  const card = {
+    id: "abcd1234-card",
+    title: "Test card",
+    hero_name: "Abrams",
+    hero: "abrams",
+    rank: "A",
+    status: "PENDING",
+    revision: 3,
+    crop_x: 50,
+    crop_y: 50,
+    zoom: 1,
+  }
+  const writes = []
+  const view = runtime(async (url, init) => {
+    if (url === "/api/admin/auth/status") return response(relayAuth("ADMIN", ["cards.publish"]))
+    if (init.method === "POST") {
+      writes.push({ url, csrf: init.headers.get("X-CSRF-Token"), body: JSON.parse(init.body) })
+      return response({ ok: true })
+    }
+    const status = new URL(url, "https://qa.invalid").searchParams.get("status")
+    return response({ items: [{ ...card, status }], total: 1 })
+  })
+  const { w, doc, api } = view
+  let root
+  await api.act(async () => {
+    root = mountRelayConsole(view)
+  })
+  let question
+  let accept = false
+  w.confirm = (text) => {
+    question = text
+    return accept
+  }
+  for (const [label, effect, action] of [
+    ["Опубликовать", /зафиксирован/, "PUBLISH"],
+    ["Вернуть на доработку", /неопубликованной/, "REJECT"],
+    ["Снять с публикации", /перейдёт в архив/, "ARCHIVE"],
+  ]) {
+    if (action === "ARCHIVE")
+      await api.act(async () =>
+        input(w, doc.querySelector(".dc-admin-filterbar select"), "PUBLISHED"),
+      )
+    const controls = doc.querySelector(".archive-review-grid")
+    const submit = button(controls, label)
+    assert.ok(submit.classList.contains(action === "PUBLISH" ? "archive-primary" : "dc-danger"))
+    await api.act(async () => input(w, controls.querySelector("textarea"), "Reviewer note"))
+    accept = false
+    await api.act(async () => submit.click())
+    assert.equal(writes.length, 0)
+    assert.match(question, effect)
+    assert.match(question, /Test card.*#abcd1234/)
+    assert.equal(controls.querySelector("textarea").value, "Reviewer note")
+    accept = true
+    await api.act(async () => submit.click())
+    assert.equal(writes.length, 1)
+    assert.deepEqual(writes.pop(), {
+      url: `/api/admin/archive/cards/${card.id}/decision`,
+      csrf: "relay-csrf",
+      body: { action, revision: 3, note: "Reviewer note" },
+    })
+  }
+  await api.act(async () => root.unmount())
+})
 
 test("the admin console loads its catalog lazily and can recover after a failed fetch", async () => {
   let catalogRequests = 0

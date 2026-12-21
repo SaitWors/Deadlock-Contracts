@@ -114,6 +114,7 @@ function progress(mode = "STANDARD", intent = "PRACTICE", changes = {}) {
     debrief: {
       match_id: "match-42",
       hero_id: 27,
+      hero_name_i18n: { ru: "Ямато", en: "Yamato" },
       played_at: "2026-10-09T14:00:00Z",
       source: "CLIENT_ATTESTED_GEP",
       baseline_sample_size: 9,
@@ -143,6 +144,7 @@ function progress(mode = "STANDARD", intent = "PRACTICE", changes = {}) {
     heroes: [
       {
         hero_id: 27,
+        hero_name_i18n: { ru: "Ямато", en: "Yamato" },
         matches: 5,
         contracts_completed: 2,
         records: [{ metric: "player.assists", value: 14 }],
@@ -448,20 +450,81 @@ for (const language of ["ru", "en"])
     assert.match(p.textContent, /7/)
     assert.match(p.textContent, /\+4/)
     assert.match(p.querySelector('[data-metric="player.kills"]').textContent, /n=9/)
-    assert.match(p.textContent, language === "ru" ? /9 предыдущих/ : /9 prior/)
+    assert.match(
+      p.textContent,
+      language === "ru" ? /Предыдущие матчи на этом герое · 9/ : /Prior matches on this hero · 9/,
+    )
     const missing = p.querySelector('[data-metric="player.healing"]')
     assert.match(missing.textContent, language === "ru" ? /Нет данных/ : /No data/)
     assert.doesNotMatch(missing.textContent, /\b0\b/)
     await env.api.act(async () =>
       findButton(p, language === "ru" ? "Досье героев" : "Hero dossier").click(),
     )
-    assert.match(p.textContent, /27/)
+    assert.equal(
+      p.querySelector(".progress-hero h3").textContent,
+      language === "ru" ? "Ямато" : "Yamato",
+    )
+    assert.doesNotMatch(p.textContent, /#27/)
     assert.match(p.textContent, /14/)
     assert.match(p.textContent, language === "ru" ? /20.*матч/i : /20.*match/i)
     assert.doesNotMatch(
       p.querySelector(".progress-heroes").textContent,
       /Hero XP|XP героя|rank|ранг/i,
     )
+    await env.api.act(async () => root.unmount())
+  })
+
+for (const language of ["ru", "en"])
+  test(`${language} debrief shows a local portrait, the per-metric minimum and a safe fallback in the dossier`, async () => {
+    const ru = language === "ru"
+    const env = runtime({
+      language,
+      getProgress: (mode, intent) => {
+        const value = progress(mode, intent)
+        const names = { ru: "Виктор", en: "Victor" }
+        value.debrief.hero_id = 66
+        value.debrief.hero_name_i18n = names
+        value.debrief.comparisons[1] = {
+          metric: "player.healing",
+          current: 100,
+          median: null,
+          delta: null,
+          n: 5,
+          improved: false,
+        }
+        value.heroes = [
+          { ...value.heroes[0], hero_id: 66, hero_name_i18n: names },
+          { ...value.heroes[0], hero_id: 9999, hero_name_i18n: null },
+        ]
+        return response(value)
+      },
+    })
+    const root = await mount(env)
+    const p = panel(env.doc)
+    await env.api.act(async () => findButton(p, ru ? "Разбор матча" : "Match debrief").click())
+    const heading = p.querySelector(".progress-view-heading")
+    assert.match(heading.textContent, ru ? /Виктор/ : /Victor/)
+    assert.doesNotMatch(heading.textContent, /#66/)
+    const portrait = heading.querySelector("img")
+    assert.equal(portrait.getAttribute("src"), "/static/assets/heroes/66.webp")
+    assert.equal(portrait.alt, "")
+    await env.api.act(async () => portrait.dispatchEvent(new env.w.Event("error")))
+    assert.ok(portrait.hidden)
+    assert.match(heading.textContent, ru ? /Виктор/ : /Victor/)
+    assert.match(
+      p.querySelector(".progress-baseline-note").textContent,
+      ru ? /8 предыдущих матчей за этого героя.*источника/ : /8 prior matches as this hero.*source/,
+    )
+    const short = p.querySelector('[data-metric="player.healing"]')
+    assert.match(short.querySelector('[colspan="2"]').textContent, ru ? /5 из 8/ : /5 of 8/)
+    assert.doesNotMatch(short.textContent, /Нет данных|No data/)
+    assert.match(p.querySelector('[data-metric="player.kills"]').textContent, /\+4/)
+    await env.api.act(async () => findButton(p, ru ? "Досье героев" : "Hero dossier").click())
+    const [known, unknown] = p.querySelectorAll(".progress-hero h3")
+    assert.equal(known.textContent, ru ? "Виктор" : "Victor")
+    assert.equal(known.querySelector("img").getAttribute("src"), "/static/assets/heroes/66.webp")
+    assert.match(unknown.textContent, /#9999/)
+    assert.equal(unknown.querySelector("img"), null)
     await env.api.act(async () => root.unmount())
   })
 
@@ -700,6 +763,7 @@ test("first-match debrief keeps known current facts and an honest zero prior sam
       return response({
         ...value,
         sample_size: 1,
+        minimum_sample_size: 12,
         confidence: "COLD_START",
         debrief: {
           ...value.debrief,
@@ -724,8 +788,9 @@ test("first-match debrief keeps known current facts and an honest zero prior sam
   await env.api.act(async () => findButton(p, "Разбор матча").click())
   const row = p.querySelector('[data-metric="player.kills"]')
   assert.equal(row.querySelectorAll("td")[0].textContent, "3")
-  assert.match(row.querySelectorAll("td")[1].textContent, /Нет данных.*n=0/)
-  assert.equal(row.querySelectorAll("td")[2].textContent, "Нет данных")
+  assert.match(row.querySelector('[colspan="2"]').textContent, /0 из 12/)
+  assert.match(p.querySelector(".progress-baseline-note").textContent, /12 предыдущих матчей/)
+  assert.doesNotMatch(p.querySelector(".progress-baseline-note").textContent, /за этого героя/)
   assert.equal(row.querySelector(".is-positive"), null)
   assert.match(p.querySelector("table caption").textContent, /предыдущих матчей/i)
   await env.api.act(async () => root.unmount())
@@ -743,6 +808,7 @@ test("keyboard tabs and a RU to EN switch preserve the active debrief and its da
   )
   assert.equal(env.doc.activeElement.getAttribute("aria-selected"), "true")
   assert.match(p.querySelector('[role="tabpanel"]').textContent, /match-42/)
+  assert.match(p.querySelector(".progress-view-heading").textContent, /Ямато/)
   const requests = env.calls.filter(({ url }) => url.startsWith("/api/personal-progress")).length
   await env.api.act(async () => {
     env.w.localStorage.setItem("dc.ui.language", "en")
@@ -752,6 +818,7 @@ test("keyboard tabs and a RU to EN switch preserve the active debrief and its da
   })
   assert.equal(p.querySelector('[role="tab"][aria-selected="true"]').textContent, "Match debrief")
   assert.match(p.querySelector('[role="tabpanel"]').textContent, /match-42/)
+  assert.match(p.querySelector(".progress-view-heading").textContent, /Yamato/)
   assert.equal(
     env.calls.filter(({ url }) => url.startsWith("/api/personal-progress")).length,
     requests,

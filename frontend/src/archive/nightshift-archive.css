@@ -28,7 +28,6 @@ html[data-theme] .archive-heading small { font-size: 10px; font-weight: 700; let
 html[data-theme] .archive-heading p { margin: 0; }
 html[data-theme] .archive-tabs { padding: 8px 0; gap: 6px; border: 0; border-bottom: 1px solid var(--ns-line); border-radius: 0; background: transparent; margin: 16px 0 32px; }
 html[data-theme] .archive-tabs button { border-color: transparent; background: transparent; color: var(--ns-muted); min-height: 44px; padding: 10px 14px; flex: 1 1 auto; border-radius: var(--ns-small); }
-html[data-theme] .archive-tabs button[aria-current=page] { color: var(--ns-on-accent); border-color: var(--ns-fill); background: var(--ns-fill); box-shadow: 2px 2px 0 var(--ns-deep); }
 html[data-theme] .archive-page :is(.archive-panel,.archive-cipher,.archive-form,.archive-receipt) { border: 1px solid var(--ns-line); border-radius: calc(var(--ns-radius) * .5); background: var(--ns-surface); padding: clamp(20px,2.5vw,30px); box-shadow: 5px 5px 0 color-mix(in srgb,var(--ns-deep) 60%,transparent); }
 html[data-theme] .archive-section-heading { align-items: flex-start; gap: 20px; margin: 32px 0 18px; padding-bottom: 18px; border-bottom: 1px dashed var(--ns-line); }
 html[data-theme] .archive-section-heading h2 { margin-top: 0; }
@@ -79,11 +78,16 @@ html[data-theme] .archive-page .archive-showcase-settings > summary { display: f
 html[data-theme] .archive-showcase-settings > summary::-webkit-details-marker { display: none; }
 html[data-theme] .archive-showcase-settings > summary > svg:first-child { color: var(--ns-accent); }
 html[data-theme] .archive-showcase-settings > summary > svg:last-child { margin-left: auto; color: var(--ns-muted); }
-html[data-theme] .archive-showcase-settings[open] { padding-bottom: 18px; }
+html[data-theme] .archive-page .archive-showcase-settings[open] { padding-bottom: 18px; }
+html[data-theme] :is(.archive-editor,.archive-showcase-settings) .archive-actions { justify-content: flex-end; gap: 16px; }
 html[data-theme] .archive-showcase-settings[open] > summary > svg:last-child { transform: rotate(180deg); }
 html[data-theme] .archive-page .archive-check { gap: 8px; font-size: 11px; line-height: 1.5; margin: 14px 0; }
 html[data-theme] .archive-page .archive-check input { width: 17px; height: 17px; accent-color: var(--ns-accent); }
 html[data-theme] .archive-page .archive-favorite { border-color: transparent; background: transparent; color: var(--ns-muted); padding: 8px 0; margin-top: 4px; font-weight: 500; }
+html[data-theme] .archive-page .archive-collection-item > :is(.archive-check,.archive-favorite) { width: 100%; min-height: 44px; margin: 4px 0; padding: 6px; justify-content: start; align-items: center; text-align: left; font-size: 13px; color: var(--ns-text); border-radius: var(--ns-small); overflow-wrap: anywhere; }
+html[data-theme] .archive-collection-item > .archive-check:not(:has(:disabled)):is(:hover,:focus-within) { background: var(--ns-elevated); cursor: pointer; }
+html[data-theme] .archive-collection-item > .archive-check:has(:disabled) { color: var(--ns-muted); }
+html[data-theme] .archive-favorite svg { flex-shrink: 0; }
 html[data-theme] .archive-page .archive-favorite[aria-pressed=true] { color: var(--ns-accent); }
 html[data-theme] .archive-collection-item[data-selected=true] > .card-surface { outline: 2px solid var(--ns-accent); outline-offset: 5px; border-radius: calc(var(--ns-radius) * .5); }
 html[data-theme] .archive-opening-history { border: 1px solid var(--ns-line); border-radius: calc(var(--ns-radius) * .5); padding: 0 22px; background: var(--ns-surface); margin-top: 26px; }
@@ -228,11 +232,16 @@ html[data-theme] .guest-actions .bureau-action-secondary { border-color: var(--n
   html[data-theme] .archive-grid { gap: 24px 12px; }
   html[data-theme] .archive-page .archive-panel,html[data-theme] .archive-page .archive-form { padding: 20px 16px; }
   html[data-theme] .archive-page .archive-showcase-settings { padding: 0 16px; }
-  html[data-theme] .archive-showcase-settings[open] { padding-bottom: 16px; }
+  html[data-theme] :is(.archive-editor,.archive-showcase-settings) .archive-actions button { width: 100%; }
+  html[data-theme] .archive-page .archive-filters { grid-template-columns: minmax(0,1fr); }
+  html[data-theme] .archive-page .archive-form fieldset { grid-template-columns: minmax(0,1fr); }
   html[data-theme] .archive-pack-details > button { float: none; margin: 0 0 18px; }
   html[data-theme] .archive-cipher > div:first-child,html[data-theme] .archive-cipher-board { padding: 22px 16px; }
   html[data-theme] .archive-pager { gap: 9px; font-size: 10px; }
   html[data-theme] .archive-pager button { min-width: 78px; font-size: 11px; }
+}
+@media(max-width:380px) {
+  html[data-theme] .archive-page .archive-grid { grid-template-columns: minmax(0,1fr); }
 }
 
 html[data-theme] :is(.archive-page,.pack-reveal) .archive-card figcaption small { color: var(--rank); font: 500 3.1cqw/1.35 var(--font-body); }

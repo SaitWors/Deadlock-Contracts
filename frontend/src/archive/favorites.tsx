@@ -145,32 +145,33 @@ export function useFavorites(
 export function FavoriteButton({
   controls,
   cardId,
+  title,
 }: {
   controls: FavoriteControls
   cardId: string
+  title?: string
 }) {
   const { language } = useLanguage()
   const ru = language === "ru"
   const marked = !!controls.ids?.includes(cardId)
+  const label = marked
+    ? ru
+      ? "Убрать из избранного"
+      : "Remove from favorites"
+    : ru
+      ? "В избранное"
+      : "Add to favorites"
   return (
     <button
       className="archive-favorite"
+      aria-label={title ? `${label} · ${title}` : undefined}
+      aria-busy={controls.pendingId === cardId}
       aria-pressed={marked}
       disabled={controls.loading || !controls.ids || !!controls.pendingId}
       onClick={() => void controls.setFavorite(cardId, !marked)}
     >
       <Icon name="star" size={18} />
-      {controls.pendingId === cardId
-        ? ru
-          ? "Сохраняем…"
-          : "Saving…"
-        : marked
-          ? ru
-            ? "Убрать из избранного"
-            : "Remove from favorites"
-          : ru
-            ? "В избранное"
-            : "Add to favorites"}
+      {controls.pendingId === cardId ? (ru ? "Сохраняем…" : "Saving…") : label}
     </button>
   )
 }

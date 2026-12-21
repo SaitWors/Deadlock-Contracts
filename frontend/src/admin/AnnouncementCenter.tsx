@@ -1,5 +1,6 @@
 import { useAdminCopy } from "./admin-copy"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import AdminListStatus from "./AdminListStatus"
 import {
   cancelAnnouncement,
   changeAnnouncementEndTime,
@@ -164,6 +165,12 @@ export default function AnnouncementCenter({
   }
 
   const [data, setData] = useState<AnnouncementListResponse | null>(null)
+  const [failed, setFailed] = useState(false)
+  const request = useRef(0)
+  const [editing, setEditing] = useState(false)
+  const editor = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
   const [phase, setPhase] = useState("ALL")
   const [severity, setSeverity] = useState("ALL")
   const [surface, setSurface] = useState("ALL")
@@ -196,18 +203,23 @@ export default function AnnouncementCenter({
     : JSON.stringify(draft) !== JSON.stringify(emptyDraft())
 
   const load = useCallback(async () => {
+    const id = ++request.current
+    setData(null)
+    setFailed(false)
     try {
-      setData(await listAnnouncements(csrf, { phase, severity, surface, author, query }))
-    } catch (error) {
-      setError((error as Error).message)
+      const result = await listAnnouncements(csrf, { phase, severity, surface, author, query })
+      if (id === request.current) setData(result)
+    } catch {
+      if (id === request.current) setFailed(true)
     }
-  }, [author, csrf, phase, query, setError, severity, surface])
+  }, [author, csrf, phase, query, severity, surface])
 
   useEffect(() => {
     void load()
   }, [load])
 
   const choose = useCallback((item: AdminAnnouncement) => {
+    setEditing(true)
     setSelected(item)
     setDraft(draftFrom(item))
     setStartsAt(localInput(item.starts_at, 0))
@@ -235,6 +247,25 @@ export default function AnnouncementCenter({
     }
   }, [choose, csrf, setError])
 
+  useEffect(() => {
+    if (!editing) return
+    editor.current?.focus({ preventScroll: true })
+    editor.current?.scrollIntoView?.({ block: "start" })
+  }, [editing, selected?.id])
+
+  const closeEditor = () => {
+    if (
+      hasUnsavedDraft &&
+      !window.confirm(copy("Закрыть редактор и потерять несохранённые изменения?"))
+    )
+      return
+    setEditing(false)
+    setSelected(null)
+    setDraft(emptyDraft())
+    const target = opener.current?.isConnected ? opener.current : trigger.current
+    target?.focus()
+  }
+
   const startNew = () => {
     if (
       hasUnsavedDraft &&
@@ -242,6 +273,8 @@ export default function AnnouncementCenter({
     ) {
       return
     }
+    opener.current = trigger.current
+    setEditing(true)
     setSelected(null)
     setDraft(emptyDraft())
     setStartsAt(localInput(null, 0))
@@ -416,7 +449,7 @@ export default function AnnouncementCenter({
   const previewTitle =
     previewLocale === "en" && draft.title_en.trim() ? draft.title_en : draft.title_ru
   const previewBody = previewLocale === "en" && draft.body_en.trim() ? draft.body_en : draft.body_ru
-  const phaseCounts = data?.phase_counts || {}
+  const creating = editing && !selected
   const canReplace = Boolean(selected?.supersedes_id)
   const startTimestamp = Date.parse(startsAt)
   const startsInPast =
@@ -438,13 +471,19 @@ export default function AnnouncementCenter({
         <div>
           <p className="dc-eyebrow">{copy("SYSTEM ANNOUNCEMENTS / CONTROL PLANE")}</p>
           <h2>{copy("Центр уведомлений")}</h2>
-          <p>
-            {copy("Черновики, расписание, безопасный preview, аудит публикаций и базовые метрики.")}
-          </p>
+          <p>{copy("Черновики, расписание, предпросмотр, история публикаций и статистика.")}</p>
         </div>
         {canManage && (
-          <button className="dc-primary" type="button" onClick={startNew}>
-            {copy("+ СОЗДАТЬ УВЕДОМЛЕНИЕ")}
+          <button
+            ref={trigger}
+            className={creating ? "dc-ghost" : "dc-primary"}
+            type="button"
+            disabled={busy}
+            aria-controls="announcement-editor"
+            aria-expanded={creating}
+            onClick={creating ? closeEditor : startNew}
+          >
+            {creating ? copy("Закрыть редактор") : copy("+ СОЗДАТЬ УВЕДОМЛЕНИЕ")}
           </button>
         )}
       </header>
@@ -457,11 +496,16 @@ export default function AnnouncementCenter({
         </div>
       )}
 
-      <div className="dc-announcement-admin__counters">
+      <div className="dc-announcement-admin__counters" aria-busy={!data && !failed}>
         {(["ACTIVE", "SCHEDULED", "DRAFT", "EXPIRED"] as AnnouncementPhase[]).map((key) => (
-          <button type="button" key={key} onClick={() => setPhase(key)}>
+          <button
+            type="button"
+            key={key}
+            aria-pressed={phase === key}
+            onClick={() => setPhase(phase === key ? "ALL" : key)}
+          >
             <span>{phaseLabel(key)}</span>
-            <b>{phaseCounts[key] || 0}</b>
+            <b>{data ? (data.phase_counts[key] ?? 0) : "—"}</b>
           </button>
         ))}
       </div>
@@ -470,11 +514,13 @@ export default function AnnouncementCenter({
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          aria-label={copy("Заголовок, текст или ID")}
           placeholder={copy("Заголовок, текст или ID")}
         />
         <input
           value={author}
           onChange={(event) => setAuthor(event.target.value)}
+          aria-label={copy("Автор или ID автора")}
           placeholder={copy("Автор или ID автора")}
         />
         <select
@@ -517,17 +563,25 @@ export default function AnnouncementCenter({
         </button>
       </div>
 
-      <div className="dc-announcement-admin__workspace">
+      <div className={editing ? "dc-announcement-admin__workspace" : undefined}>
         <aside className="dc-announcement-admin__list" aria-label={copy("Список уведомлений")}>
-          <small>
-            {data?.total || 0} {copy(" записей")}
-          </small>
+          {data ? (
+            <small>
+              {data.total} {copy(" записей")}
+            </small>
+          ) : (
+            <AdminListStatus state={failed ? "error" : "loading"} retry={load} />
+          )}
           {data?.items.map((item) => (
             <button
               type="button"
               key={item.id}
               className={selected?.id === item.id ? "active" : ""}
-              onClick={() => {
+              disabled={busy}
+              aria-expanded={selected?.id === item.id}
+              aria-controls="announcement-editor"
+              onClick={(event) => {
+                if (selected?.id === item.id) return closeEditor()
                 if (
                   hasUnsavedDraft &&
                   !window.confirm(
@@ -536,6 +590,7 @@ export default function AnnouncementCenter({
                 ) {
                   return
                 }
+                opener.current = event.currentTarget
                 choose(item)
               }}
             >
@@ -559,17 +614,28 @@ export default function AnnouncementCenter({
               </small>
             </button>
           ))}
-          {!data?.items.length && (
+          {data && !data.items.length && (
             <div className="dc-admin-empty">{copy("Ничего не найдено.")}</div>
           )}
         </aside>
 
-        <div className="dc-announcement-admin__editor">
+        <div
+          className="dc-announcement-admin__editor"
+          ref={editor}
+          tabIndex={-1}
+          role="region"
+          aria-label={copy("Редактор уведомления")}
+          id="announcement-editor"
+          hidden={!editing}
+        >
           <div className="dc-announcement-admin__form">
             <section>
               <header>
                 <span>01</span>
                 <h3>{copy("Содержание")}</h3>
+                <button className="dc-ghost" type="button" disabled={busy} onClick={closeEditor}>
+                  {copy("Закрыть редактор")}
+                </button>
               </header>
               <label>
                 <span>{copy("Заголовок RU *")}</span>
@@ -878,6 +944,9 @@ export default function AnnouncementCenter({
             </section>
 
             <div className="dc-announcement-admin__actions">
+              <button className="dc-ghost" type="button" disabled={busy} onClick={closeEditor}>
+                {copy("Закрыть редактор")}
+              </button>
               {!locked && canManage && (
                 <button
                   className="dc-primary"
@@ -955,6 +1024,7 @@ export default function AnnouncementCenter({
               <button
                 type="button"
                 className={previewLocale === "ru" ? "active" : ""}
+                aria-pressed={previewLocale === "ru"}
                 onClick={() => setPreviewLocale("ru")}
               >
                 {copy("RU")}
@@ -962,6 +1032,7 @@ export default function AnnouncementCenter({
               <button
                 type="button"
                 className={previewLocale === "en" ? "active" : ""}
+                aria-pressed={previewLocale === "en"}
                 onClick={() => setPreviewLocale("en")}
               >
                 {copy("EN")}
@@ -983,7 +1054,7 @@ export default function AnnouncementCenter({
               >
                 <span>{draft.severity}</span>
                 <h3>{previewTitle || copy("Заголовок уведомления")}</h3>
-                <p>{previewBody || copy("Здесь появится безопасный текстовый preview.")}</p>
+                <p>{previewBody || copy("Здесь появится текст уведомления.")}</p>
                 {draft.cta_url && (
                   <button type="button">
                     {previewLocale === "en"

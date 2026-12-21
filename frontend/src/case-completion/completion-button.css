@@ -9,13 +9,13 @@
   justify-content: center;
   align-items: center;
   gap: 10px;
-  min-height: 46px;
+  min-height: 44px;
   max-width: 100%;
   padding: 12px 18px;
-  border: 1px solid var(--ns-fill);
+  border: 1px solid var(--ns-line);
   border-radius: var(--ns-small);
-  background: var(--ns-fill);
-  color: var(--ns-on-accent);
+  background: var(--ns-soft);
+  color: var(--ns-text);
   font: 650 14px/1.4 var(--font-body);
   letter-spacing: 0;
   text-align: center;
@@ -27,7 +27,8 @@
   outline-offset: 4px;
 }
 :root .ns-private .case-completion-trigger:hover:not(:disabled) {
-  box-shadow: 0 0 0 2px var(--ns-surface), 0 0 0 3px var(--ns-accent);
+  border-color: var(--ns-accent);
+  background: var(--ns-elevated);
 }
 :root .ns-private .case-completion-trigger:disabled {
   opacity: .65;
@@ -35,6 +36,7 @@
 }
 :root .ns-private .case-completion-trigger > svg {
   flex-shrink: 0;
+  color: var(--ns-accent);
 }
 :root .ns-private .case-completion-notice {
   position: fixed;

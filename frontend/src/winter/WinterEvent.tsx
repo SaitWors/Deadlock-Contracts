@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react"
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { GiftIcon, SnowflakeIcon } from "@hugeicons/core-free-icons"
 import { request, useResource } from "../community/api"
@@ -45,7 +45,7 @@ function Countdown({ until, offset }: { until: string; offset: number }) {
   )
 }
 
-function PackContents({ title }: { title: string }) {
+function PackContents() {
   const { language, locale } = useLanguage()
   const ru = language === "ru"
   const pack = useResource<{ event: EventData | null }>("/api/public/winter?details=true")
@@ -60,10 +60,12 @@ function PackContents({ title }: { title: string }) {
       </p>
     )
   }
-  if (!data) return <p role="status">{ru ? "Загрузка состава…" : "Loading contents…"}</p>
+  if (pack.loading) return <p role="status">{ru ? "Загрузка состава…" : "Loading contents…"}</p>
+  if (!data)
+    return <p role="status">{ru ? "Состав пака недоступен." : "Pack contents unavailable."}</p>
   const format = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 4 })
   return (
-    <div aria-label={title}>
+    <div>
       {data.description && <p>{data.description}</p>}
       <p>
         {ru ? "Карт в подарке" : "Cards per gift"} <strong>{data.draws}</strong>.{" "}
@@ -213,6 +215,19 @@ export default function WinterEvent({
   const { language, locale } = useLanguage()
   const [selected, setSelected] = useState<number | null>(null)
   const [viewPack, setViewPack] = useState(false)
+  const poolId = useId()
+  const pool = useRef<HTMLElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (viewPack) {
+      pool.current?.focus({ preventScroll: true })
+      pool.current?.scrollIntoView?.({ block: "start" })
+    }
+  }, [viewPack])
+  const hidePack = () => {
+    setViewPack(false)
+    toggle.current?.focus()
+  }
   const [pending, setPending] = useState<number | null>(null)
   const [received, setReceived] = useState<number[]>([])
   const [error, setError] = useState("")
@@ -380,12 +395,21 @@ export default function WinterEvent({
                 {number.format(event.minimum_contribution)}
               </span>
               <button
+                ref={toggle}
                 type="button"
                 className="btn-ghost"
                 aria-expanded={viewPack}
+                aria-controls={poolId}
                 onClick={() => setViewPack(!viewPack)}
               >
-                {ru ? "Состав пака и шансы" : "Pack contents & odds"}
+                {viewPack
+                  ? ru
+                    ? "Скрыть состав пака"
+                    : "Hide pack contents"
+                  : ru
+                    ? "Состав пака и шансы"
+                    : "Pack contents & odds"}
+                <Icon name={viewPack ? "chevron-down" : "chevron-right"} size={16} />
               </button>
             </>
           )}
@@ -396,10 +420,27 @@ export default function WinterEvent({
           )}
         </div>
       </div>
-      {viewPack && event.pack_title && (
-        <div className="winter-pool">
-          <PackContents title={event.pack_title} />
-        </div>
+      {event.pack_title && (
+        <section
+          ref={pool}
+          id={poolId}
+          className="winter-pool"
+          aria-label={event.pack_title}
+          tabIndex={-1}
+          hidden={!viewPack}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") hidePack()
+          }}
+        >
+          {viewPack && (
+            <>
+              <PackContents />
+              <button type="button" className="btn-ghost" onClick={hidePack}>
+                {ru ? "Свернуть" : "Collapse"}
+              </button>
+            </>
+          )}
+        </section>
       )}
     </section>
   )

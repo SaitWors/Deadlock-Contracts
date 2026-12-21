@@ -130,6 +130,42 @@ test("winter decoration honors opt-out and rolls back when the season ends", asy
   assert.equal(doc.querySelector("link").getAttribute("href"), "/brand/favicon.ico")
 })
 
+test("pack odds open with keyboard focus, disclose their state and return focus on dismissal", async (t) => {
+  const data = { current: status(Date.now()) }
+  data.current.event.pack_title = "Winter gift"
+  const { w, doc, act } = await setup(t, data)
+  const toggle = doc.querySelector(".winter-event-actions button")
+  const panel = doc.getElementById(toggle.getAttribute("aria-controls"))
+  const requests = []
+  w.fetch = async (url, init) => {
+    requests.push([url, init.method ?? "GET"])
+    return { ok: true, json: async () => data.current }
+  }
+  assert.ok(panel.hidden)
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  await act(async () => toggle.click())
+  assert.equal(doc.activeElement, panel)
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  assert.match(toggle.textContent, /Hide pack contents/)
+  assert.match(panel.textContent, /contents unavailable/)
+  await act(async () =>
+    panel.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+  )
+  assert.ok(panel.hidden)
+  assert.equal(doc.activeElement, toggle)
+  data.current.event.pack = {
+    title: "Winter gift",
+    draws: 1,
+    entries: [{ id: "entry", rank: "A", title: "Frost", percent: 100 }],
+  }
+  await act(async () => toggle.click())
+  assert.match(panel.textContent, /Frost100%/)
+  await act(async () => panel.querySelector("button").click())
+  assert.ok(panel.hidden)
+  assert.equal(doc.activeElement, toggle)
+  assert.deepEqual(requests, Array(2).fill(["/api/public/winter?details=true", "GET"]))
+})
+
 test("custom milestones separate preview from claim and ignore stale reward status", async (t) => {
   const thresholds = [5, 10, 15, 20, 25, 30, 40]
   const data = { current: status(Date.now(), { total: 17, thresholds }) }

@@ -192,12 +192,13 @@ async function mount({
   return { doc: w.document, calls, api: w.CompletionIntegration, w }
 }
 
-test("a fully successful signed case offers completion before attempts run out", async () => {
+test("a successful case offers read-only results before attempts run out", async () => {
   const { doc, calls } = await mount({ board: finalBoard(["COMPLETED", "COMPLETED"], 1) })
   assert.match(
     doc.querySelector(".case-completion-trigger")?.textContent || "",
-    /Завершить контракт/,
+    /Посмотреть результат/,
   )
+  assert.doesNotMatch(doc.body.textContent, /Завершить контракт/)
   assert.equal(doc.querySelector("dialog[open]"), null)
   assert.equal(calls.filter(({ url }) => url.endsWith("/completion")).length, 0)
   assert.equal(
@@ -250,6 +251,7 @@ test("active cases keep their count while recent final cases remain available to
   const { doc } = await mount({ board: active, cases, tab: "active" })
   assert.equal(doc.querySelectorAll(".dc-active-case-card").length, 1)
   assert.equal(doc.querySelectorAll(".case-ready-list .case-completion-trigger").length, 6)
+  assert.doesNotMatch(doc.body.textContent, /Завершить контракт|Finish contract/)
   assert.match(doc.querySelector(".case-ready-list")?.textContent || "", /Завершённые дела/)
 })
 
@@ -257,7 +259,8 @@ test("history retains an eligible case completion entry after its board has chan
   const oldCase = historyCase(finalBoard(["COMPLETED", "FAILED"], 3), "old-case")
   const board = boardsPayload().boards[0]
   const { doc } = await mount({ board, cases: [oldCase], tab: "history", language: "en" })
-  assert.match(doc.querySelector(".case-completion-trigger")?.textContent || "", /Finish contract/)
+  assert.match(doc.querySelector(".case-completion-trigger")?.textContent || "", /View result/)
+  assert.doesNotMatch(doc.body.textContent, /Finish contract/)
   assert.equal(doc.querySelectorAll(".case-completion-trigger").length, 1)
 })
 
@@ -315,7 +318,7 @@ test("Escape interrupts a running cinematic and returns to the case result in th
   assert.equal(Boolean(doc.querySelector("dialog.case-completion[open]")), false)
   assert.equal(doc.querySelector(".dc-case-file"), result)
   assert.equal(doc.activeElement, trigger)
-  assert.equal(result.textContent.replace("Replay result", "Finish contract"), resultText)
+  assert.equal(result.textContent.replace("Replay result", "View result"), resultText)
   assert.equal(doc.body.style.overflow, "")
 })
 

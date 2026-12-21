@@ -1,6 +1,7 @@
 import BureauAtmosphere from "./BureauAtmosphere"
 import { WinterHome } from "./winter/WinterProvider"
 import { useAdminCopy } from "./admin/admin-copy"
+import AdminListStatus, { type ListState } from "./admin/AdminListStatus"
 import SvgIcon, { type IconName } from "./icons/Icon"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { NightshiftNav } from "./nightshift-layout"
@@ -40,7 +41,6 @@ import { prefersReducedMotion, useRipple } from "./motion"
 import AnnouncementCenter from "./admin/AnnouncementCenter"
 import AdminContractRelay from "./admin/AdminContractRelay"
 import ReviewDesk from "./admin/ReviewDesk"
-import type { AdminReview } from "./admin/admin-types"
 import { useHeroVotes } from "./hero-votes/useHeroVotes"
 import PersonalProgress from "./progress/PersonalProgress"
 import CompletionButton, {
@@ -1972,25 +1972,13 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
               <section className="dc-work-head dc-page-head dc-v3-quest-head dc-motion-contract-head">
                 <div>
                   <h1>{language === "ru" ? "Доска контрактов" : "Contract board"}</h1>
-                  <p className="dc-board-intro">
-                    {language === "ru"
-                      ? "Выберите до трёх контрактов и подпишите дело перед матчем."
-                      : "Choose up to three contracts and sign your case before a match."}
-                  </p>
-                  <details className="dc-board-rules">
-                    <summary>
-                      {language === "ru" ? "Правила выполнения" : "How contracts work"}
-                    </summary>
-                    <p>
+                  {board?.status === "OFFERED" && (
+                    <p className="dc-board-intro">
                       {language === "ru"
-                        ? "Шесть контрактов на режим. Выберите до трёх. Каждый контракт выполняется целиком в одном подходящем матче; прогресс между матчами не суммируется."
-                        : "Six contracts per mode. Choose up to three. Each contract must be completed within one eligible match; progress does not add up across matches."}
-                      {board &&
-                        (language === "ru"
-                          ? ` Лимит матчей для этого дела: ${board.max_attempts}.`
-                          : ` Match limit for this case: ${board.max_attempts}.`)}
+                        ? "Выберите до трёх контрактов и подпишите дело перед матчем."
+                        : "Choose up to three contracts and sign your case before a match."}
                     </p>
-                  </details>
+                  )}
                 </div>
                 <div className="dc-motion-head-controls">
                   <ModeTabs
@@ -2110,6 +2098,15 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                     <small>{t(language, MODE_META[mode].caption)}</small>
                     <em>{MODE_META[mode].bonus}</em>
                   </section>
+                  <p className="dc-board-rules">
+                    <strong>
+                      {language === "ru" ? "Матчей на дело" : "Matches per case"} ·{" "}
+                      {board.max_attempts}
+                    </strong>{" "}
+                    {language === "ru"
+                      ? "Выполните каждый контракт за один матч. Прогресс между матчами не суммируется."
+                      : "Complete each contract in one match. Progress does not carry over between matches."}
+                  </p>
 
                   <VerificationContext
                     board={board}
@@ -2547,7 +2544,11 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
               ) : (
                 historyTotal === null && <p role="status">{t(language, "ЗАГРУЗКА")}</p>
               )}
-              <div className="dc-v3-history-filter">
+              <div
+                className="dc-v3-history-filter"
+                role="group"
+                aria-label={language === "ru" ? "Режим матча" : "Match mode"}
+              >
                 <button
                   className={historyMode === "ALL" ? "active" : ""}
                   aria-pressed={historyMode === "ALL"}
@@ -2682,7 +2683,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
                               {(item.evaluations?.length || 0) > 0 && (
                                 <details className="dc-attempt-log">
                                   <summary>
-                                    {language === "ru" ? "ЖУРНАЛ ПРОВЕРОК" : "VERIFICATION LOG"} ·{" "}
+                                    {language === "ru" ? "Журнал проверок" : "Verification log"} ·{" "}
                                     {item.evaluations.length}
                                   </summary>
                                   <ol>
@@ -3094,6 +3095,10 @@ function AdminConsole({
   const { copy, language, catalogStatus, retryCatalog } = useAdminCopy()
 
   const [auth, setAuth] = useState<AdminAuthStatus | null>(null)
+  const [sessionNotice, setSessionNotice] = useState<"locked" | "unlocked" | null>(null)
+  const [loadStates, setLoadStates] = useState<Partial<Record<AdminSection, ListState>>>({})
+  const requests = useRef<Partial<Record<AdminSection, AbortController>>>({})
+  const userRequest = useRef(0)
   const [code, setCode] = useState("")
   const [section, setSection] = useState<AdminSection>(() =>
     window.location.pathname.startsWith("/admin/announcements")
@@ -3113,7 +3118,6 @@ function AdminConsole({
   const [userSort, setUserSort] = useState("NEWEST")
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
   const [detail, setDetail] = useState<AdminUserDetail | null>(null)
-  const [reviews, setReviews] = useState<AdminReview[]>([])
   const [jobs, setJobs] = useState<AdminJob[]>([])
   const [jobStatus, setJobStatus] = useState("ALL")
   const [jobType, setJobType] = useState("ALL")
@@ -3174,9 +3178,18 @@ function AdminConsole({
     async (target: AdminSection) => {
       if (!auth?.elevated) return
       if (!hasAdminPermission(auth.permissions, ADMIN_SECTION_PERMISSIONS[target])) return
+      requests.current[target]?.abort()
+      const controller = new AbortController()
+      requests.current[target] = controller
+      const { signal } = controller
+      const read = async <T,>(url: string) => {
+        const result = await api<T>(url, csrf, { signal })
+        signal.throwIfAborted()
+        return result
+      }
+      setLoadStates((state) => ({ ...state, [target]: "loading" }))
       try {
-        if (target === "overview")
-          setOverview(await api<AdminOverview>("/api/admin/overview", csrf))
+        if (target === "overview") setOverview(await read<AdminOverview>("/api/admin/overview"))
         if (target === "users") {
           const params = new URLSearchParams({
             query,
@@ -3187,18 +3200,13 @@ function AdminConsole({
             sort: userSort,
             limit: "100",
           })
-          const data = await api<{
+          const data = await read<{
             items: AdminUserSummary[]
             total: number
-          }>(`/api/admin/users?${params}`, csrf)
+          }>(`/api/admin/users?${params}`)
           setUsers(data.items)
           setUserTotal(data.total)
         }
-        if (target === "reviews")
-          setReviews(
-            (await api<{ items: AdminReview[] }>("/api/admin/auto-reviews?status=OPEN", csrf))
-              .items,
-          )
         if (target === "jobs") {
           const params = new URLSearchParams({
             status: jobStatus,
@@ -3206,7 +3214,7 @@ function AdminConsole({
             query: jobQuery,
             limit: "200",
           })
-          setJobs((await api<{ items: AdminJob[] }>(`/api/admin/jobs?${params}`, csrf)).items)
+          setJobs((await read<{ items: AdminJob[] }>(`/api/admin/jobs?${params}`)).items)
         }
         if (target === "outbox") {
           const params = new URLSearchParams({
@@ -3214,9 +3222,8 @@ function AdminConsole({
             query: outboxQuery,
             limit: "200",
           })
-          const data = await api<{ items: AdminOutboxEvent[]; total: number }>(
+          const data = await read<{ items: AdminOutboxEvent[]; total: number }>(
             `/api/admin/outbox?${params}`,
-            csrf,
           )
           setOutbox(data.items)
           setOutboxTotal(data.total)
@@ -3226,10 +3233,10 @@ function AdminConsole({
             query: auditQuery,
             limit: "200",
           })
-          const data = await api<{
+          const data = await read<{
             items: AdminAudit[]
             total: number
-          }>(`/api/admin/audit?${params}`, csrf)
+          }>(`/api/admin/audit?${params}`)
           setAudit(data.items)
           setAuditTotal(data.total)
         }
@@ -3240,9 +3247,7 @@ function AdminConsole({
             scoring_status: matchScoring,
             limit: "150",
           })
-          setMatches(
-            (await api<{ items: AdminMatch[] }>(`/api/admin/matches?${params}`, csrf)).items,
-          )
+          setMatches((await read<{ items: AdminMatch[] }>(`/api/admin/matches?${params}`)).items)
         }
         if (target === "boards") {
           const params = new URLSearchParams({
@@ -3251,9 +3256,7 @@ function AdminConsole({
             status: boardStatus,
             limit: "150",
           })
-          setBoards(
-            (await api<{ items: AdminBoardRow[] }>(`/api/admin/boards?${params}`, csrf)).items,
-          )
+          setBoards((await read<{ items: AdminBoardRow[] }>(`/api/admin/boards?${params}`)).items)
         }
         if (target === "companions") {
           const params = new URLSearchParams({
@@ -3262,10 +3265,10 @@ function AdminConsole({
             version: companionVersion,
             limit: "200",
           })
-          const data = await api<{
+          const data = await read<{
             items: AdminCompanion[]
             version_counts: Record<string, number>
-          }>(`/api/admin/companions?${params}`, csrf)
+          }>(`/api/admin/companions?${params}`)
           setCompanions(data.items)
           setCompanionVersions(data.version_counts)
         }
@@ -3277,21 +3280,26 @@ function AdminConsole({
             limit: "500",
           })
           setMissions(
-            (await api<{ items: AdminMission[] }>(`/api/admin/missions?${params}`, csrf)).items,
+            (await read<{ items: AdminMission[] }>(`/api/admin/missions?${params}`)).items,
           )
         }
-        if (target === "system") setSystem(await api<AdminSystem>("/api/admin/system", csrf))
+        if (target === "system") setSystem(await read<AdminSystem>("/api/admin/system"))
+        setLoadStates((state) => ({ ...state, [target]: "ready" }))
       } catch (reason) {
+        if (signal.aborted) return
+        setLoadStates((state) => ({ ...state, [target]: "error" }))
         const error = reason as ApiError
-        if (error.status === 403)
+        if (error.status === 403) {
           setAuth((previous) =>
             previous ? { ...previous, elevated: false, expires_at: null } : previous,
           )
-        setError(error.message)
+          setError(error.message)
+        }
       }
     },
     [
       auth?.elevated,
+      auth?.permissions,
       csrf,
       query,
       userRole,
@@ -3328,6 +3336,20 @@ function AdminConsole({
     if (auth?.elevated) void loadSection(section)
   }, [auth?.elevated, section, loadSection])
 
+  useEffect(() => {
+    if (!sessionNotice) return
+    const timer = window.setTimeout(() => setSessionNotice(null), 6000)
+    return () => window.clearTimeout(timer)
+  }, [sessionNotice])
+
+  useEffect(() => {
+    if (!auth?.elevated) return
+    return () => {
+      userRequest.current++
+      for (const controller of Object.values(requests.current)) controller.abort()
+    }
+  }, [auth?.elevated])
+
   const unlock = async () => {
     if (!/^\d{6}$/.test(code)) {
       setError(copy("Введите одноразовый код из приложения-аутентификатора."))
@@ -3346,7 +3368,8 @@ function AdminConsole({
           : firstAdminSectionForPermissions(data.permissions),
       )
       setCode("")
-      setNotice(copy("Staff-доступ подтверждён на {0} минут.", { 0: data.ttl_minutes }))
+      setLoadStates({})
+      setSessionNotice("unlocked")
     } catch (reason) {
       setError((reason as Error).message)
     } finally {
@@ -3367,17 +3390,19 @@ function AdminConsole({
         previous ? { ...previous, elevated: false, expires_at: null } : previous,
       )
       setDetail(null)
-      setNotice(copy("Административная сессия заблокирована."))
+      setSessionNotice("locked")
     } catch (reason) {
       setError((reason as Error).message)
     }
   }
 
   const openUser = async (id: string) => {
+    const requestId = ++userRequest.current
     setSelectedUserId(id)
     setDetail(null)
     try {
       const data = await api<AdminUserDetail>(`/api/admin/users/${id}`, csrf)
+      if (requestId !== userRequest.current) return
       setDetail(data)
       if (data.user.access_role !== "OWNER")
         setIdentityRole(data.user.access_role as "PLAYER" | "TESTER" | "MODERATOR" | "ADMIN")
@@ -3388,7 +3413,7 @@ function AdminConsole({
         ),
       )
     } catch (reason) {
-      setError((reason as Error).message)
+      if (requestId === userRequest.current) setError((reason as Error).message)
     }
   }
 
@@ -3423,55 +3448,62 @@ function AdminConsole({
     }
   }
 
-  const revokeCompanionFor = async (item: AdminUserSummary) => {
-    if (!confirm(copy("Отозвать все токены Companion у {0}?", { 0: item.display_name }))) return
+  const changeAccess = async (
+    item: AdminUserSummary,
+    action: "revoke-companion" | "terminate-sessions" | "status",
+  ) => {
+    if (busy) return
+    const target = { 0: item.display_name, 1: item.steam_id64 }
+    let body: string | undefined
+    let message: string
+    let question: string
+    if (action === "status") {
+      if (!auth?.can_manage_roles || item.access_role === "OWNER") return
+      const next = item.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE"
+      const reason = prompt(
+        copy("Причина изменения статуса {0} → {1}:", { 0: item.display_name, 1: next }),
+        next === "SUSPENDED"
+          ? copy("Временная блокировка администратором")
+          : copy("Разблокировка владельцем"),
+      )?.trim()
+      if (!reason) return
+      body = JSON.stringify({ status: next, reason })
+      question =
+        next === "SUSPENDED"
+          ? copy(
+              "Приостановить доступ для {0} ({1})? Завершатся все сессии, отключатся Companion и Telegram. Коды привязки Companion станут недействительны.",
+              target,
+            )
+          : copy(
+              "Активировать {0} ({1})? Игрок снова сможет войти. Старые подключения не восстановятся.",
+              target,
+            )
+      message = copy("Статус пользователя: {0}", { 0: copy(next) })
+    } else if (action === "terminate-sessions") {
+      question = copy(
+        "Завершить все веб-сессии для {0} ({1})? Игроку придётся заново войти на сайт на каждом устройстве.",
+        target,
+      )
+      message = copy("Веб-сессии пользователя завершены.")
+    } else {
+      question = copy(
+        "Отозвать Companion у {0} ({1})? Все устройства потребуется привязать заново.",
+        target,
+      )
+      message = copy("Companion пользователя отозван.")
+    }
+    if (!confirm(question)) return
+    const requestId = userRequest.current
+    setBusy(true)
     try {
-      await api(`/api/admin/users/${item.id}/revoke-companion`, csrf, {
-        method: "POST",
-      })
-      setNotice(copy("Companion пользователя отозван."))
-      await openUser(item.id)
+      await api(`/api/admin/users/${item.id}/${action}`, csrf, { method: "POST", body })
+      setNotice(message)
+      if (userRequest.current === requestId) await openUser(item.id)
       await loadSection("users")
     } catch (reason) {
       setError((reason as Error).message)
-    }
-  }
-
-  const terminateSessionsFor = async (item: AdminUserSummary) => {
-    if (!confirm(copy("Завершить все веб-сессии пользователя {0}?", { 0: item.display_name })))
-      return
-    try {
-      await api(`/api/admin/users/${item.id}/terminate-sessions`, csrf, {
-        method: "POST",
-      })
-      setNotice(copy("Веб-сессии пользователя завершены."))
-      await openUser(item.id)
-      await loadSection("users")
-    } catch (reason) {
-      setError((reason as Error).message)
-    }
-  }
-
-  const changeUserStatus = async (item: AdminUserSummary) => {
-    if (!auth?.can_manage_roles || item.access_role === "OWNER") return
-    const next = item.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE"
-    const reason = prompt(
-      copy("Причина изменения статуса {0} → {1}:", { 0: item.display_name, 1: next }),
-      next === "SUSPENDED"
-        ? copy("Временная блокировка администратором")
-        : copy("Разблокировка владельцем"),
-    )?.trim()
-    if (!reason) return
-    try {
-      await api(`/api/admin/users/${item.id}/status`, csrf, {
-        method: "POST",
-        body: JSON.stringify({ status: next, reason }),
-      })
-      setNotice(copy("Статус пользователя: {0}", { 0: next }))
-      await openUser(item.id)
-      await loadSection("users")
-    } catch (reasonValue) {
-      setError((reasonValue as Error).message)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -3559,10 +3591,13 @@ function AdminConsole({
   const revokeDevice = async (item: AdminCompanion) => {
     if (
       !confirm(
-        copy("Отозвать устройство {0} пользователя {1}?", {
-          0: item.device_id,
-          1: item.user.display_name,
-        }),
+        copy(
+          "Отозвать устройство {0} пользователя {1}? Для подключения Companion потребуется новая привязка.",
+          {
+            0: item.device_id,
+            1: item.user.display_name,
+          },
+        ),
       )
     )
       return
@@ -3690,10 +3725,23 @@ function AdminConsole({
         </button>
       </div>
     ) : null
+  const sessionMessage = sessionNotice && auth.elevated === (sessionNotice === "unlocked") && (
+    <div className="dc-admin-session-notice">
+      <span role="status">
+        {auth.elevated
+          ? copy("Доступ подтверждён на {0} мин.", { 0: auth.ttl_minutes })
+          : copy("Административная сессия заблокирована.")}
+      </span>
+      <button className="dc-ghost" type="button" onClick={() => setSessionNotice(null)}>
+        {copy("Закрыть")}
+      </button>
+    </div>
+  )
   if (!auth.elevated)
     return (
       <section className="dc-admin-shell">
         {catalogNotice}
+        {sessionMessage}
         <article className="dc-admin-unlock">
           <p className="dc-eyebrow">{copy("SECURE ZONE / TOTP")}</p>
           <h1>{copy("Admin console")}</h1>
@@ -3728,6 +3776,15 @@ function AdminConsole({
       </section>
     )
 
+  const state = loadStates[section] ?? "loading"
+  const listStatus = <AdminListStatus state={state} retry={() => void loadSection(section)} />
+  const listFeedback = (count: number) =>
+    state !== "ready"
+      ? listStatus
+      : count === 0 && (
+          <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
+        )
+  const listRows = <T,>(rows: T[]) => (state === "ready" ? rows : [])
   const sections = ADMIN_SECTION_ORDER.filter(([key]) =>
     key === "souls"
       ? auth.admin.access_role === "OWNER"
@@ -3750,7 +3807,7 @@ function AdminConsole({
           <h1>{copy("Operations console")}</h1>
           <p>
             {copy(
-              "Control plane для пользователей, матчей, дел, Companion, очередей и каталога контрактов. Прямого SQL, shell-доступа и отображения секретов нет. Опасные изменения доступны только OWNER и всегда попадают в audit.",
+              "Доступные разделы зависят от вашей роли. Изменения доступа игроков записываются в журнал аудита.",
             )}
           </p>
         </div>
@@ -3765,11 +3822,13 @@ function AdminConsole({
           </button>
         </div>
       </div>
-      <nav className="dc-admin-tabs">
+      {sessionMessage}
+      <nav className="dc-admin-tabs" aria-label={copy("РАЗДЕЛ КОНСОЛИ")}>
         {sections.map(([key, label]) => (
           <button
             key={key}
             className={section === key ? "active" : ""}
+            aria-current={section === key ? "page" : undefined}
             onClick={() => setSection(key)}
           >
             {copy(label)}
@@ -3804,7 +3863,7 @@ function AdminConsole({
 
       {section === "overview" && (
         <>
-          {overview ? (
+          {overview && state === "ready" ? (
             <>
               <div className="dc-admin-grid dc-admin-grid-max">
                 <article>
@@ -3952,22 +4011,25 @@ function AdminConsole({
               </article>
             </>
           ) : (
-            <article className="dc-panel">
-              <h2>{copy("Загрузка…")}</h2>
-            </article>
+            listStatus
           )}
         </>
       )}
 
       {section === "users" && (
         <>
-          <div className="dc-admin-filterbar">
+          <div className="dc-admin-filterbar dc-player-filters">
             <input
+              aria-label={copy("Ник, SteamID64 или Account ID")}
               placeholder={copy("Ник, SteamID64 или Account ID")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <select value={userRole} onChange={(event) => setUserRole(event.target.value)}>
+            <select
+              aria-label={copy("Роль игрока")}
+              value={userRole}
+              onChange={(event) => setUserRole(event.target.value)}
+            >
               <option value="ALL">{copy("Все роли")}</option>
               <option value="OWNER">{copy("OWNER")}</option>
               <option value="ADMIN">{copy("ADMIN")}</option>
@@ -3975,12 +4037,17 @@ function AdminConsole({
               <option value="TESTER">{copy("TESTER")}</option>
               <option value="PLAYER">{copy("PLAYER")}</option>
             </select>
-            <select value={userStatus} onChange={(event) => setUserStatus(event.target.value)}>
+            <select
+              aria-label={copy("Статус игрока")}
+              value={userStatus}
+              onChange={(event) => setUserStatus(event.target.value)}
+            >
               <option value="ALL">{copy("Все статусы")}</option>
               <option value="ACTIVE">{copy("ACTIVE")}</option>
               <option value="SUSPENDED">{copy("SUSPENDED")}</option>
             </select>
             <select
+              aria-label={copy("Состояние Companion")}
               value={userCompanion}
               onChange={(event) => setUserCompanion(event.target.value)}
             >
@@ -3989,7 +4056,11 @@ function AdminConsole({
               <option value="PAIRED">{copy("Paired")}</option>
               <option value="NONE">{copy("Нет")}</option>
             </select>
-            <select value={userSort} onChange={(event) => setUserSort(event.target.value)}>
+            <select
+              aria-label={copy("Сортировка игроков")}
+              value={userSort}
+              onChange={(event) => setUserSort(event.target.value)}
+            >
               <option value="NEWEST">{copy("Новые")}</option>
               <option value="XP">{copy("По XP")}</option>
               <option value="NAME">{copy("По имени")}</option>
@@ -4009,16 +4080,16 @@ function AdminConsole({
             <button className="dc-ghost" onClick={() => void loadSection("users")}>
               {copy("Применить")}
             </button>
-            <small>
-              {userTotal} {copy(" найдено")}
-            </small>
+            {state === "ready" && (
+              <small>
+                {userTotal} {copy(" найдено")}
+              </small>
+            )}
           </div>
           <div className={`dc-admin-users-layout ${detail ? "has-detail" : ""}`}>
             <div className="dc-admin-users-list">
-              {!users.length && (
-                <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
-              )}
-              {users.map((item) => (
+              {listFeedback(users.length)}
+              {listRows(users).map((item) => (
                 <button
                   key={item.id}
                   className={`dc-admin-user-row ${selectedUserId === item.id ? "active" : ""}`}
@@ -4075,32 +4146,33 @@ function AdminConsole({
                         {joinLabel(detail.user.created_at, language)}
                       </small>
                     </div>
-                    <div className="dc-admin-user-actions">
+                    <fieldset className="dc-admin-user-actions" disabled={busy}>
+                      <legend>{copy("Управление доступом")}</legend>
                       <button
-                        className="dc-ghost"
-                        onClick={() => void revokeCompanionFor(detail.user)}
+                        className="dc-danger"
+                        onClick={() => void changeAccess(detail.user, "revoke-companion")}
                       >
                         {copy("Отозвать Companion")}
                       </button>
                       {detail.user.id !== auth.admin.id && (
                         <button
-                          className="dc-ghost"
-                          onClick={() => void terminateSessionsFor(detail.user)}
+                          className="dc-danger"
+                          onClick={() => void changeAccess(detail.user, "terminate-sessions")}
                         >
                           {copy("Завершить сессии")}
                         </button>
                       )}
                       {auth.can_manage_roles && detail.user.access_role !== "OWNER" && (
                         <button
-                          className="dc-ghost"
-                          onClick={() => void changeUserStatus(detail.user)}
+                          className={detail.user.status === "ACTIVE" ? "dc-danger" : "dc-ghost"}
+                          onClick={() => void changeAccess(detail.user, "status")}
                         >
                           {detail.user.status === "ACTIVE"
                             ? copy("Приостановить")
                             : copy("Активировать")}
                         </button>
                       )}
-                    </div>
+                    </fieldset>
                   </header>
                   <ContractRelay
                     key={detail.user.id}
@@ -4403,7 +4475,7 @@ function AdminConsole({
 
       {section === "reviews" && (
         <ReviewDesk
-          initialItems={reviews}
+          onExpired={expireAdmin}
           csrf={csrf}
           currentUserId={auth.admin.id}
           canForceClaim={["OWNER", "ADMIN"].includes(auth.admin.access_role)}
@@ -4474,10 +4546,8 @@ function AdminConsole({
           </div>
           <div className={`dc-admin-master-detail ${matchDetail ? "has-detail" : ""}`}>
             <div className="dc-admin-master-list">
-              {!matches.length && (
-                <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
-              )}
-              {matches.map((item) => (
+              {listFeedback(matches.length)}
+              {listRows(matches).map((item) => (
                 <button key={item.match_id} onClick={() => void openMatch(item.match_id)}>
                   <b>#{item.match_id}</b>
                   <span>
@@ -4580,10 +4650,8 @@ function AdminConsole({
           </div>
           <div className={`dc-admin-master-detail ${boardDetail ? "has-detail" : ""}`}>
             <div className="dc-admin-master-list">
-              {!boards.length && (
-                <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
-              )}
-              {boards.map((item) => (
+              {listFeedback(boards.length)}
+              {listRows(boards).map((item) => (
                 <button key={item.board.id} onClick={() => void openBoard(item.board.id)}>
                   <b>{item.user.display_name}</b>
                   <span>
@@ -4771,10 +4839,8 @@ function AdminConsole({
             </button>
           </div>
           <div className="dc-admin-companion-grid">
-            {!companions.length && (
-              <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
-            )}
-            {companions.map((item) => (
+            {listFeedback(companions.length)}
+            {listRows(companions).map((item) => (
               <article key={item.id} className={`dc-panel ${item.status.online ? "online" : ""}`}>
                 <header>
                   <div>
@@ -4814,7 +4880,7 @@ function AdminConsole({
                   {String(item.status.identity_ok ?? "—")}
                 </small>
                 {!item.revoked_at && (
-                  <button className="dc-ghost" onClick={() => void revokeDevice(item)}>
+                  <button className="dc-danger" onClick={() => void revokeDevice(item)}>
                     {copy("Отозвать устройство")}
                   </button>
                 )}
@@ -4852,10 +4918,8 @@ function AdminConsole({
           </div>
           <div className={`dc-admin-master-detail ${missionDraft ? "has-detail" : ""}`}>
             <div className="dc-admin-master-list">
-              {!missions.length && (
-                <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
-              )}
-              {missions.map((item) => (
+              {listFeedback(missions.length)}
+              {listRows(missions).map((item) => (
                 <button
                   key={item.id}
                   className={selectedMission?.id === item.id ? "active" : ""}
@@ -5271,10 +5335,8 @@ function AdminConsole({
             </button>
           </div>
           <div className="dc-admin-list">
-            {!jobs.length && (
-              <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
-            )}
-            {jobs.map((job) => (
+            {listFeedback(jobs.length)}
+            {listRows(jobs).map((job) => (
               <article
                 key={job.id}
                 className={`dc-admin-job ${job.status === "FAILED" ? "failed" : ""}`}
@@ -5325,15 +5387,15 @@ function AdminConsole({
             <button className="dc-ghost" onClick={() => void loadSection("outbox")}>
               {copy("Применить")}
             </button>
-            <small>
-              {outboxTotal} {copy(" событий")}
-            </small>
+            {state === "ready" && (
+              <small>
+                {outboxTotal} {copy(" событий")}
+              </small>
+            )}
           </div>
           <div className="dc-admin-list">
-            {!outbox.length && (
-              <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
-            )}
-            {outbox.map((event) => (
+            {listFeedback(outbox.length)}
+            {listRows(outbox).map((event) => (
               <article
                 key={event.id}
                 className={`dc-admin-job ${event.state === "DEAD_LETTER" ? "failed" : ""}`}
@@ -5382,15 +5444,15 @@ function AdminConsole({
             <button className="dc-ghost" onClick={() => void loadSection("audit")}>
               {copy("Найти")}
             </button>
-            <small>
-              {auditTotal} {copy(" событий")}
-            </small>
+            {state === "ready" && (
+              <small>
+                {auditTotal} {copy(" событий")}
+              </small>
+            )}
           </div>
           <div className="dc-admin-list">
-            {!audit.length && (
-              <div className="dc-admin-empty">{copy("Нет записей по выбранным фильтрам.")}</div>
-            )}
-            {audit.map((item) => (
+            {listFeedback(audit.length)}
+            {listRows(audit).map((item) => (
               <article key={item.id} className="dc-admin-audit">
                 <header>
                   <b>{item.action}</b>
@@ -5424,7 +5486,7 @@ function AdminConsole({
 
       {section === "system" && (
         <>
-          {system ? (
+          {system && state === "ready" ? (
             <>
               <div className="dc-admin-system-grid">
                 <article className="dc-panel">
@@ -5469,9 +5531,7 @@ function AdminConsole({
               </article>
             </>
           ) : (
-            <article className="dc-panel">
-              <h2>{copy("Загрузка…")}</h2>
-            </article>
+            listStatus
           )}
         </>
       )}

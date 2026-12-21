@@ -305,7 +305,13 @@ export default function FoundationOverview({
           : "Go to daily pack"
   const reset = Date.parse(packStatus?.next_reset_at ?? "")
   const resetMessage = Number.isFinite(reset)
-    ? (ru ? "Обновление " : "Resets ") +
+    ? (packAvailable && !pendingPack
+        ? ru
+          ? "Забери до "
+          : "Claim by "
+        : ru
+          ? "Обновление "
+          : "Resets ") +
       new Intl.DateTimeFormat(locale, {
         day: "numeric",
         month: "short",

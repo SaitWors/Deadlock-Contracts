@@ -180,6 +180,8 @@ export default function DailyPack({
       saveKey(accountKey, "")
       setPending("")
       setReceipt(result)
+      // If the follow-up GET fails, the pre-claim offer is no longer reliable.
+      setStatus(null)
       onClaimedRef.current()
       void refresh()
     } catch (reason) {
@@ -209,38 +211,48 @@ export default function DailyPack({
       <div className="ritual-pack-copy">
         <small>{ru ? "ОДИН КОНВЕРТ КАЖДЫЙ ДЕНЬ · UTC" : "ONE PACK EACH DAY · UTC"}</small>
         <h2 id="daily-pack-title">
-          {status?.pack?.title || (ru ? "Ежедневный конверт" : "Daily pack")}
+          {status?.pack?.title ||
+            (!status && receipt?.pack?.title) ||
+            (ru ? "Ежедневный конверт" : "Daily pack")}
         </h2>
         {loading && !status && (
           <p role="status">{ru ? "Проверяем доступность…" : "Checking availability…"}</p>
         )}
-        {status && (
+        {status && (!pending || busy) && (
           <>
             <p>
               {status.claimed_at
                 ? ru
-                  ? "Сегодняшний конверт уже в коллекции. Возвращайся завтра."
-                  : "Today's pack is in your collection. Come back tomorrow."
+                  ? "Сегодняшний конверт уже в коллекции."
+                  : "Today's pack is in your collection."
                 : status.available
                   ? ru
-                    ? `Открой бесплатно. Карточек внутри: ${status.pack?.draws ?? "—"}.`
-                    : `Open it for free. Cards inside: ${status.pack?.draws ?? "—"}.`
+                    ? `Уже можно забрать бесплатно. Карточек внутри · ${status.pack?.draws ?? "—"}`
+                    : `Free to claim now · ${status.pack?.draws ?? "—"} cards`
                   : ru
                     ? "Конверт пока недоступен. Попробуй обновить статус позже."
                     : "The daily pack is currently unavailable. Try refreshing its status later."}
             </p>
-            <div className="ritual-pack-reset">
-              <span>{ru ? "Новый конверт через" : "Next pack in"}</span>
-              <strong aria-label={ru ? "До следующего сброса" : "Time to next reset"}>
-                {countdown(status.next_reset_at, clock)}
-              </strong>
-              <time dateTime={status.next_reset_at}>
-                {new Date(status.next_reset_at).toLocaleString(locale, {
-                  timeZone: "UTC",
-                  timeZoneName: "short",
-                })}
-              </time>
-            </div>
+            {(status.claimed_at || status.available) && (
+              <div className="ritual-pack-reset">
+                {status.claimed_at ? (
+                  <>
+                    <span>{ru ? "До следующего конверта" : "Next pack in"}</span>
+                    <strong aria-label={ru ? "До следующего сброса" : "Time to next reset"}>
+                      {countdown(status.next_reset_at, clock)}
+                    </strong>
+                  </>
+                ) : (
+                  <span>{ru ? "Забери до" : "Claim by"}</span>
+                )}
+                <time dateTime={status.next_reset_at}>
+                  {new Date(status.next_reset_at).toLocaleString(locale, {
+                    timeZone: "UTC",
+                    timeZoneName: "short",
+                  })}
+                </time>
+              </div>
+            )}
           </>
         )}
         {error && <p role="alert">{error}</p>}
@@ -254,7 +266,7 @@ export default function DailyPack({
         <div className="archive-actions">
           {(status?.available || pending || (status?.claimed_at && !receipt)) && (
             <button
-              className="archive-primary"
+              className={status?.claimed_at && !pending ? undefined : "archive-primary"}
               disabled={busy || !accountKey || loading}
               onClick={() => void claim()}
             >

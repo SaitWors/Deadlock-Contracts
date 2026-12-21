@@ -87,6 +87,7 @@ function validProgress(
       (!!data.debrief &&
         typeof data.debrief.match_id === "string" &&
         nullableNumber(data.debrief.hero_id) &&
+        (data.debrief.hero_name_i18n == null || validText(data.debrief.hero_name_i18n)) &&
         (data.debrief.played_at === null || typeof data.debrief.played_at === "string") &&
         typeof data.debrief.source === "string" &&
         count(data.debrief.baseline_sample_size) &&
@@ -118,6 +119,7 @@ function validProgress(
       (hero) =>
         !!hero &&
         finite(hero.hero_id) &&
+        (hero.hero_name_i18n == null || validText(hero.hero_name_i18n)) &&
         count(hero.matches) &&
         count(hero.contracts_completed) &&
         Array.isArray(hero.records) &&

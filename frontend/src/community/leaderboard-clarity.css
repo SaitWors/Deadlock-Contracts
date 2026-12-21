@@ -37,13 +37,19 @@ html[data-theme] .leaderboard-page .leaderboard-table th.leaderboard-extra {
   width: 8.25rem;
 }
 
+html[data-theme] .leaderboard-page .leaderboard-table th:first-child {
+  width: 6.25rem;
+}
+
 .leaderboard-place {
   display: inline-flex;
   align-items: center;
   gap: .5rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.leaderboard-place svg { color: var(--ns-accent); }
+.leaderboard-place svg { color: var(--ns-accent); flex: none; }
 
 .leaderboard-state {
   display: flex;
@@ -93,7 +99,8 @@ html[data-theme] .leaderboard-page .leaderboard-footnote {
   html[data-theme] .leaderboard-page .leaderboard-table :is(th, td) {
     padding: .875rem .625rem;
   }
-  .leaderboard-place { display: grid; justify-items: center; gap: .25rem; }
+  html[data-theme] .leaderboard-page .leaderboard-table th:first-child { width: 4rem; }
+  .leaderboard-place { gap: .25rem; }
   html[data-theme] .leaderboard-page .leaderboard-table th:last-child { width: 6.5rem; }
   html[data-theme] .leaderboard-page .leaderboard-table caption { padding: 1rem; }
   .leaderboard-state { padding: 1.25rem; }

@@ -7,6 +7,7 @@
 .dc-v3 .dc-admin-shell .dc-announcement-admin__counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__counters button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; border: 1px solid var(--ns-line); border-top-width: 3px; border-radius: calc(var(--ns-radius) * .5); background: var(--ns-surface); color: var(--ns-muted); text-align: left; cursor: pointer; }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__counters button:hover { border-color: var(--ns-accent); background: color-mix(in srgb, var(--ns-accent) 6%, var(--ns-surface)); }
+.dc-v3 .dc-admin-shell .dc-announcement-admin__counters button[aria-pressed="true"] { border-top-color: var(--ns-accent); box-shadow: inset 0 -3px var(--ns-accent); }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__counters span { font: 550 11px/1.5 var(--font-body, "Jost", sans-serif); letter-spacing: 0; text-transform: none; }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__counters b { color: var(--ns-text); font: 650 26px/1.2 var(--font-body, "Jost", sans-serif); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__filters { display: grid; grid-template-columns: minmax(150px, 1.4fr) minmax(130px, 1fr) repeat(3, minmax(110px, .75fr)) auto; align-items: end; gap: 10px; padding: 14px; border: 1px solid var(--ns-line); border-radius: var(--ns-small); background: var(--ns-surface); }
@@ -27,10 +28,12 @@
 .dc-v3 .dc-admin-shell .dc-announcement-admin__list .phase-active { border-color: color-mix(in srgb, var(--ns-success) 45%, var(--ns-line)); color: var(--ns-success); background: color-mix(in srgb, var(--ns-success) 8%, var(--ns-surface)); }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__list .phase-scheduled { border-color: color-mix(in srgb, var(--ns-warning) 45%, var(--ns-line)); color: var(--ns-warning); }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__list .phase-cancelled { border-color: color-mix(in srgb, var(--ns-danger) 45%, var(--ns-line)); color: var(--ns-danger); }
-.dc-v3 .dc-admin-shell .dc-announcement-admin__editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(255px, .7fr); gap: 18px; min-width: 0; }
+.dc-v3 .dc-admin-shell .dc-announcement-admin__editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(255px, .7fr); gap: 18px; min-width: 0; scroll-margin-top: 90px; }
+.dc-v3 .dc-admin-shell .dc-announcement-admin__editor[hidden] { display: none; }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__form { display: grid; gap: 16px; min-width: 0; }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__form > section { display: grid; gap: 16px; padding: 22px; border: 1px solid var(--ns-line); border-radius: calc(var(--ns-radius) * .5); background: var(--ns-surface); }
-.dc-v3 .dc-admin-shell .dc-announcement-admin__form section > header { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--ns-paper-line); border-radius: calc(var(--ns-radius) * .3); background: var(--ns-paper); }
+.dc-v3 .dc-admin-shell .dc-announcement-admin__form section > header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--ns-paper-line); border-radius: calc(var(--ns-radius) * .3); background: var(--ns-paper); }
+.dc-v3 .dc-admin-shell .dc-announcement-admin__form section > header button { margin-inline-start: auto; }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__form section > header span { display: grid; place-items: center; flex: 0 0 auto; min-width: 27px; height: 27px; border-radius: calc(var(--ns-small) * .35); background: var(--ns-stamp); color: var(--ns-on-accent); font: 700 11px/1 var(--font-body, "Jost", sans-serif); }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__form section > header h3 { margin: 0; color: var(--ns-ink); font: 650 16px/1.4 var(--font-body, "Jost", sans-serif); text-transform: none; }
 .dc-v3 .dc-admin-shell .dc-announcement-admin__form label { display: grid; gap: 8px; min-width: 0; }

@@ -77,6 +77,17 @@
   height: 17px;
   flex: 0 0 17px;
 }
+/* Selection stays visible beside the solid primary action, including in high contrast. */
+html[data-theme] :is(.dc-v3-mode-tabs,.dc-motion-filter-row,.dc-v3-history-filter,.progress-tabs,.community-tabs,.guild-tabs,.archive-tabs,.dc-admin-tabs) > button {
+  min-height: var(--ritual-control-height);
+  border-radius: var(--ritual-control-radius);
+  &:is([aria-current="page"],[aria-selected="true"],[aria-pressed="true"]) {
+    background: var(--ns-elevated) !important;
+    color: var(--ns-text) !important;
+    box-shadow: inset 0 -3px var(--ns-accent) !important;
+    @media (forced-colors: active) { text-decoration: underline; }
+  }
+}
 :root[data-theme] :is(.bureau-header .ns-theme-trigger, .bureau-menu-toggle) {
   width: var(--ritual-control-height);
   height: var(--ritual-control-height);

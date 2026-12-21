@@ -42,6 +42,8 @@ export default defineConfig({
     manifest: true,
     sourcemap: false,
     minify: true,
+    // Reuse the same cached artwork across pages and dialogs instead of embedding copies in JS.
+    assetsInlineLimit: 1024,
     assetsDir: "assets",
     emptyOutDir: true,
   },

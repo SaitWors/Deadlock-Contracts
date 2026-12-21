@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from importlib import import_module
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -173,11 +175,46 @@ def test_only_owners_final_scored_known_mode_matches_enter_progress(db):
     assert result["sample_size"] == 1
     assert result["debrief"]["match_id"] == "10000"
     assert result["heroes"] == [{
+        "hero_name_i18n": {"ru": "Инфернус", "en": "Infernus"},
         "hero_id": 1, "matches": 1, "contracts_completed": 0,
         "records": [{"metric": "player.kills", "value": 7.0}],
         "sources": [{"kind": "INDEPENDENT_PROVIDER", "count": 1}],
     }]
     assert result["goal"]["option_id"] == own_goal.id
+
+
+def test_dossier_and_debrief_share_localized_hero_names_and_keep_unknown_ids(db):
+    owner = player(db)
+    names = {
+        65: {"ru": "Венатор", "en": "Venator"},
+        66: {"ru": "Виктор", "en": "Victor"},
+        67: {"ru": "Пейдж", "en": "Paige"},
+        9999: None,
+    }
+    for index, (hero_id, expected) in enumerate(names.items()):
+        match(db, owner, index, hero_id=hero_id, kills=2)
+        result = progress(db, owner)
+        assert result["debrief"]["hero_id"] == hero_id
+        assert result["debrief"]["hero_name_i18n"] == expected
+    assert {h["hero_id"]: h["hero_name_i18n"] for h in result["heroes"]} == names
+    match(db, owner, 4, hero_id=None)
+    assert progress(db, owner)["debrief"]["hero_name_i18n"] is None
+
+
+def test_archive_roster_matches_local_progress_portraits():
+    from app.services.archive import HEROES
+    from app.services.foundation_banner import HERO_KEYS
+    from app.services.hero_catalog import HERO_NAMES
+
+    portraits = Path(__file__).resolve().parents[1] / "frontend/public/assets/heroes"
+    assert set(HERO_KEYS.values()) == set(HEROES)
+    assert set(HERO_NAMES) == set(HERO_KEYS) == {int(p.stem) for p in portraits.glob("*.webp")}
+    assert HERO_KEYS[18] == "mo-krill"
+    for hero_id, names in HERO_NAMES.items():
+        assert names["ru"] and names["en"] == HEROES[HERO_KEYS[hero_id]]
+        with Image.open(portraits / f"{hero_id}.webp") as portrait:
+            assert portrait.format == "WEBP" and min(portrait.size) >= 40
+            portrait.load()
 
 
 @pytest.mark.parametrize("mode", ["STANDARD", "RANKED", "STREET_BRAWL"])
@@ -299,19 +336,21 @@ def test_latest_match_is_excluded_from_its_own_prior_baseline(db):
     assert "player.kda" not in by_metric
 
 
-def test_prior_comparison_requires_eight_observations_before_claiming_improvement(db):
+@pytest.mark.parametrize("observations", [5, 7])
+def test_prior_comparison_requires_eight_observations_before_claiming_improvement(db, observations):
     owner = player(db)
     for index in range(8):
-        match(db, owner, index, kills=10, healing=100 if index < 7 else None)
+        match(db, owner, index, kills=10, healing=100 if index < observations else None)
     match(db, owner, 8, kills=20, healing=200)
     db.commit()
 
     comparisons = progress(db, owner)["debrief"]["comparisons"]
 
     assert [item["metric"] for item in comparisons] == ["player.kills", "player.healing"]
+    assert comparisons[0]["median"] == 10.0
     assert comparisons[1] == {
         "metric": "player.healing", "current": 200.0, "median": None,
-        "delta": None, "n": 7, "improved": False,
+        "delta": None, "n": observations, "improved": False,
     }
 
 

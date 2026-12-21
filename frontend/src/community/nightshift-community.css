@@ -27,7 +27,6 @@ html[data-theme] .community-empty p { max-width: 500px; margin: 12px auto; font-
 html[data-theme] .community-empty > img { width: 44px; height: 44px; opacity: .45; }
 html[data-theme] .community-tabs { display: flex; width: fit-content; max-width: 100%; gap: 6px; padding: 8px 0; margin: 8px 0 26px; border-block: 1px solid var(--ns-line); background: transparent; border-radius: 0; }
 html[data-theme] .community-tabs button { min-height: 44px; padding: 10px 16px; border: 0; border-radius: var(--ns-small); font: 600 12px/1.4 var(--font-body); background: transparent; color: var(--ns-muted); }
-html[data-theme] .community-tabs button[aria-pressed=true] { background: var(--ns-fill); color: var(--ns-on-accent); box-shadow: 2px 2px 0 var(--ns-deep); }
 html[data-theme] .community-tabs button:hover:not([aria-pressed=true]) { background: var(--ns-elevated); color: var(--ns-text); }
 html[data-theme] .community-page progress { height: 5px; border-radius: 4px; background: var(--ns-line); }
 html[data-theme] .community-page progress::-webkit-progress-bar { background: var(--ns-line); border-radius: 4px; }
@@ -161,7 +160,6 @@ html[data-theme] .guild-facts > span { border-color: var(--ns-line); background:
 html[data-theme] .guild-facts b { color: var(--ns-text); }
 html[data-theme] .guild-tabs { background: transparent; border: 0; border-block: 1px solid var(--ns-line); border-radius: 0; padding: 8px 0; gap: 6px; margin-bottom: 26px; }
 html[data-theme] .guild-tabs button { min-height: 44px; padding: 10px 18px; font: 600 12px/1.4 var(--font-body); color: var(--ns-muted); border-radius: var(--ns-small); }
-html[data-theme] .guild-tabs button[aria-pressed=true] { background: var(--guild-accent); color: #172017; box-shadow: 2px 2px 0 var(--ns-deep); }
 html[data-theme] .guild-tabs button:hover:not([aria-pressed=true]) { background: var(--ns-elevated); color: var(--ns-text); }
 html[data-theme] .guild-tabs button > b { background: var(--ns-elevated); color: var(--ns-muted); }
 html[data-theme] .guild-page .community-panel { padding: 26px; border: 1px solid var(--ns-line); border-radius: calc(var(--ns-radius) * .5); background: var(--ns-surface); }
