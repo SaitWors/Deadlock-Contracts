@@ -135,7 +135,13 @@ def test_frontend_uses_permissions_and_open_review_inbox() -> None:
     assert "firstAdminSectionForPermissions" in src
     assert "user.is_staff" in src
     assert "user.is_admin &&" not in src
-    assert "/api/admin/auto-reviews?status=OPEN" in src
+    # ReviewDesk owns the filtered request. A Dashboard prefetch would load the same queue twice.
+    assert 'reviews: "reviews.read"' in src
+    assert "<ReviewDesk" in src
+    assert "/api/admin/auto-reviews?" not in src
+    inbox = Path("frontend/src/admin/ReviewDesk.tsx").read_text(encoding="utf-8")
+    assert 'const [status, setStatus] = useState("OPEN")' in inbox
+    assert "/api/admin/auto-reviews?" in inbox
     # Localized labels must retain the API role value in both selectors.
     assert '<option value="MODERATOR">{copy("MODERATOR")}</option>' in src
     assert '<option value="MODERATOR">\n' in src

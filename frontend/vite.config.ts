@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 import path from "node:path"
 import { readFileSync } from "node:fs"
-import { resolvePublicRoute } from "./src/publicRoutes"
+import { resolvePublicRoute } from "./src/publicRoutes.ts"
 
 export default defineConfig({
   base: "/static/",

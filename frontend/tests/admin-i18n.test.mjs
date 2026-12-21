@@ -581,9 +581,11 @@ test("older player searches cannot overwrite a newer result", async () => {
 
 test("the review queue loads once per filter, retries locally, and locks when elevation expires", async () => {
   const inbox = []
+  const requests = []
   const errors = []
   const { doc, api } = runtime(async (url) => {
     if (url === "/api/admin/auth/status") return response(relayAuth("MODERATOR", ["reviews.read"]))
+    requests.push(new URL(url, "https://qa.invalid"))
     return new Promise((resolve) => inbox.push(resolve))
   }, "/admin/reviews")
   let root
@@ -596,6 +598,8 @@ test("the review queue loads once per filter, retries locally, and locks when el
     })
   })
   assert.equal(inbox.length, 1)
+  assert.equal(requests[0].pathname, "/api/admin/auto-reviews")
+  assert.equal(requests[0].searchParams.get("status"), "OPEN")
   assert.ok(doc.querySelector(".dc-review3-inbox [role=status]"))
   assert.doesNotMatch(doc.body.textContent, /Очередь пуста/)
   const fail = (status) => ({ ok: false, status, json: async () => ({ detail: "Expired" }) })
@@ -603,6 +607,7 @@ test("the review queue loads once per filter, retries locally, and locks when el
   assert.equal(errors.length, 0)
   assert.ok(doc.querySelector(".dc-review3-inbox [role=alert]"))
   await api.act(async () => button(doc, "Повторить").click())
+  assert.equal(requests[1].href, requests[0].href)
   await api.act(async () => inbox[1](fail(403)))
   assert.ok(doc.querySelector(".dc-admin-unlock"))
   await api.act(async () => root.unmount())
