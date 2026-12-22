@@ -1,0 +1,6 @@
+.journey-control {display:grid;min-width:0;gap:6px;overflow-wrap:anywhere}
+.journey-control summary {padding:12px 0;cursor:pointer;border-top:1px solid var(--ns-line)}
+.journey-control form,.journey-control nav,.journey-control label {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-block:12px}
+.journey-control input:not([type=checkbox]) {min-height:44px;background:var(--ns-deep);padding:10px;color:var(--ns-text);border:1px solid var(--ns-line);min-width:0;flex:1 0 min(240px,100%)}
+.journey-control input[type=checkbox]{width:18px;height:18px;accent-color:var(--ns-accent)}
+.journey-control [role=alert]{color:#ffb5a4}

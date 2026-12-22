@@ -24,6 +24,10 @@ LIMITS = {
     # The editor and public profile must remain separate dynamic entries.
     # Shared JavaScript still counts against the ordinary budget.
     "javascript_profile_lazy": 26_000,
+    # Journey and its owner controls are separate on-demand entries. Shared
+    # icons stay in the ordinary budget, as do the entry and total asset caps.
+    "javascript_journey_lazy": 46_000,
+    "css_journey_lazy": 15_000,
     "javascript_shared": 855_000,
     "javascript_souls": 31_000,
     "javascript_relay_scheduler": 10_000,
@@ -42,6 +46,7 @@ LIMITS = {
 IMAGE_SUFFIXES = {".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"}
 SOULS_LAZY_ENTRIES = ("SoulWallet", "SoulsAdmin", "ExtractDialog", "SoulShatter")
 PROFILE_LAZY_ENTRIES = ("src/ProfileStudio.tsx", "src/PublicDossier.tsx")
+JOURNEY_LAZY_ENTRIES = ("src/journey/Journey.tsx", "src/admin/JourneyAdmin.tsx")
 WINTER_LAZY_ENTRIES = (
     "src/winter/WinterEvent.tsx", "src/winter/WinterTheme.tsx",
     "src/admin/WinterAdmin.tsx", "src/archive/WinterGift.tsx",
@@ -161,6 +166,7 @@ def main() -> int:
         souls_javascript = souls_size(dist, entry)
         winter_js, winter_css = lazy_size(dist, entry, WINTER_LAZY_ENTRIES, "Winter Ritual")
         profile_js, profile_css = lazy_size(dist, entry, PROFILE_LAZY_ENTRIES, "profile")
+        journey_js, journey_css = lazy_size(dist, entry, JOURNEY_LAZY_ENTRIES, "Journey")
     except (KeyError, OSError, TypeError, ValueError) as error:
         print(f"[frontend-budget] {error}", file=sys.stderr)
         return 2
@@ -172,7 +178,7 @@ def main() -> int:
     # Seasonal screens and artwork have their own lazy limits. Budget the measured
     # 7.8 kB of shared entry, editor and archive integration separately as well.
     # Initial JavaScript, ordinary CSS and the complete asset limit stay unchanged.
-    ordinary_js = javascript_total - winter_js - profile_js
+    ordinary_js = javascript_total - winter_js - profile_js - journey_js
     shared_js = ordinary_js - relay_scheduler - relay_community - souls_javascript
     integration = max(0, ordinary_js - LIMITS["javascript_total"],
                       shared_js - LIMITS["javascript_shared"]) if winter_js else 0
@@ -186,7 +192,9 @@ def main() -> int:
         "javascript_relay_scheduler": relay_scheduler,
         "javascript_relay_community": relay_community,
         "initial_javascript": initial_javascript,
-        "css_total": css_total - winter_css - profile_css,
+        "javascript_journey_lazy": journey_js,
+        "css_journey_lazy": journey_css,
+        "css_total": css_total - winter_css - profile_css - journey_css,
         "css_winter_lazy": winter_css,
         "css_profile_lazy": profile_css,
         "largest_image": largest_image,

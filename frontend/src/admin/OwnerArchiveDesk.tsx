@@ -11,6 +11,7 @@ import "../archive/packs.css"
 import OwnerArenaDesk from "./OwnerArenaDesk"
 
 const WinterAdmin = lazy(() => import("./WinterAdmin"))
+const JourneyAdmin = lazy(() => import("./JourneyAdmin"))
 
 export default function OwnerArchiveDesk({
   csrf,
@@ -38,6 +39,7 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
   const ru = language === "ru"
   const meta = useResource<Meta>("/api/archive/meta")
   const [offset, setOffset] = useState(0)
+  const [journeyOpen, setJourneyOpen] = useState(false)
   const [winterRevision, setWinterRevision] = useState(0)
   const packs = useResource<{ items: Pack[]; total: number }>(
     `/api/owner/archive/packs?offset=${offset}`,
@@ -130,6 +132,20 @@ function OwnerContent({ csrf, isOwner }: { csrf: string; isOwner: boolean }) {
         <Suspense fallback={null}>
           <WinterAdmin key={winterRevision} csrf={csrf} />
         </Suspense>
+      )}
+      {isOwner && (
+        <details className="archive-panel" onToggle={(e) => setJourneyOpen(e.currentTarget.open)}>
+          <summary>
+            {ru
+              ? "Личный прогресс · каталог и проверка наград"
+              : "Personal Journey · catalogue and award review"}
+          </summary>
+          {journeyOpen && (
+            <Suspense fallback={<p role="status">{ru ? "Загрузка…" : "Loading…"}</p>}>
+              <JourneyAdmin csrf={csrf} />
+            </Suspense>
+          )}
+        </details>
       )}
       {isOwner && meta.data && <OwnerArenaDesk csrf={csrf} accountKey={meta.data.account_key} />}
       {meta.data && (
