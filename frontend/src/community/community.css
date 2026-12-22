@@ -33,11 +33,6 @@
 .community-collection-summary>div{flex:1}
 .community-collection-summary p{margin-bottom:12px}
 .community-collection-summary h2{margin-bottom:6px}
-.achievement-grid{display:grid}
-.achievement-card{display:flex;flex-direction:column}
-.achievement-card p:not(.community-eyebrow){flex:1}
-.achievement-progress{width:100%;display:flex;align-items:center}
-.achievement-progress span{white-space:nowrap}
 .community-seal{width:64px;height:64px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:.8;filter:drop-shadow(0 4px 3px #0006)}
 .community-seal .seal-wax{fill:var(--ns-surface);stroke:currentColor;stroke-width:1.5}
 .community-seal .seal-glyph{stroke-width:1.3;stroke-linejoin:round;stroke-linecap:round}

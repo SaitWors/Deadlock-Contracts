@@ -31,7 +31,7 @@ import { trackFoundationEvent } from "./foundation/analytics"
 import ContractSelectionList from "./ContractSelectionList"
 import ModeSelector, { MATCH_MODES as MODES } from "./ModeSelector"
 import Leaderboard from "./community/Leaderboard"
-import Achievements from "./community/Achievements"
+
 import Bureaus from "./community/Bureaus"
 import ContractSigning from "./ContractSigning"
 import { PersonalizationContext, VerificationContext } from "./ContractContext"
@@ -59,6 +59,7 @@ import {
   type Language,
 } from "./i18n"
 
+const Journey = lazy(() => import("./journey/Journey"))
 const ArchivePage = lazy(() => import("./archive/ArchivePage"))
 const ProfileStudio = lazy(() => import("./ProfileStudio"))
 const SoulWallet = lazy(() => import("./souls/SoulWallet"))
@@ -1945,7 +1946,23 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
               recommendation={renderProgress(true)}
             />
           )}
-          {tab === "progress" && renderProgress(false)}
+          {(tab === "progress" || tab === "achievements") && (
+            <Suspense
+              fallback={
+                <p role="status">
+                  {language === "ru" ? "Открываем прогресс…" : "Loading journey…"}
+                </p>
+              }
+            >
+              <Journey
+                key={user.id}
+                player={{ id: user.id, display_name: shownName, avatar_url: user.avatar_url }}
+                csrf={csrf}
+                profile={() => setTab("profile")}
+                analysis={renderProgress(false)}
+              />
+            </Suspense>
+          )}
           {tab === "help" && (
             <Suspense
               fallback={
@@ -2778,7 +2795,7 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
               />
             </Suspense>
           )}
-          {tab === "achievements" && <Achievements onProfile={() => setTab("profile")} />}
+
           {tab === "bureaus" && <Bureaus csrf={csrf} slug={bureauSlug} onSelect={openBureau} />}
           {tab === "profile" && (
             <>
