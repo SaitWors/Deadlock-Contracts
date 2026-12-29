@@ -53,6 +53,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
+          python scripts/pillow_guard.py strip
+          python scripts/pillow_guard.py verify
           python -m pip check
 
       - name: Compile Python
@@ -79,7 +81,7 @@ jobs:
       - name: Audit Python dependencies
         if: ${{ !cancelled() }}
         run: |
-          python -m pip_audit -r requirements.txt
+          python scripts/pillow_guard.py audit
 
   frontend:
     name: Frontend / format + types + build
@@ -184,6 +186,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
+          python scripts/pillow_guard.py strip
+          python scripts/pillow_guard.py verify
           python -m pip check
 
       - name: Bootstrap blank PostgreSQL
@@ -426,6 +430,9 @@ jobs:
           docker build \
             --tag deadlock-contracts:ci \
             .
+
+      - name: Verify ImageMath is absent from the release image
+        run: docker run --rm --entrypoint python deadlock-contracts:ci scripts/pillow_guard.py verify
 
       - name: Verify migration files in image
         run: |

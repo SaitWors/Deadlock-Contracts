@@ -612,6 +612,8 @@ python -m venv .venv
 
 ~~~bash
 python -m pip install -r requirements-dev.txt
+python scripts/pillow_guard.py strip
+python scripts/pillow_guard.py verify
 ~~~
 
 Задать `DATABASE_URL`, `SESSION_SECRET`, `APP_ENV=development`, допустимый `APP_BASE_URL` и `TRUSTED_HOSTS`. Для изолированной разработки использовать `MATCH_PROVIDER=mock`. Значения для production здесь не копируются.
@@ -769,11 +771,15 @@ python -m pytest -q -p no:cacheprovider
 python scripts/release_check.py .
 ~~~
 
-Аудит зависимостей:
+Аудит зависимостей в изолированном окружении проекта
 
 ~~~bash
-python -m pip_audit -r requirements.txt
+python scripts/pillow_guard.py audit
 ~~~
+
+В Pillow 13.0.0 модуль ImageMath затронут [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). Команда `strip` удаляет из установленного пакета только неиспользуемые ImageMath и _imagingmath. Выполняйте её только в отдельном окружении проекта. В Docker установка и удаление происходят в одном слое. CI отдельно проверяет готовый образ.
+
+Проверка запускает полный `pip-audit --strict`. Единственное допустимое срабатывание относится к указанной CVE на версии 13.0.0, только при отсутствии обоих модулей и пустом списке исправленных версий. Когда в отчёте появится исправление, обновите Pillow, удалите временную обработку и верните прямой вызов `python -m pip_audit --strict -r requirements.txt`.
 
 Тесты покрывают доверие к данным, корреляцию, отсутствие дублей XP, очередь, восстановление, review, приватность, ежедневные паки, закрытые операции и исторические инварианты экономики.
 

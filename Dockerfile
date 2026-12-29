@@ -21,7 +21,10 @@ RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --home-dir /nonexistent --shell /usr/sbin/nologin app
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir --requirement requirements.txt \
+COPY scripts/pillow_guard.py ./scripts/
+RUN pip install --no-cache-dir --no-compile --requirement requirements.txt \
+    && DC_IMAGE_BUILD=1 python scripts/pillow_guard.py strip \
+    && python scripts/pillow_guard.py verify \
     && python -m pip check
 
 COPY --chown=app:app app ./app
