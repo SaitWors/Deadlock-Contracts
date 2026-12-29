@@ -21,6 +21,19 @@ const glyphs: Record<string, IconName> = {
   medal: "medal",
   snow: "moon",
 }
+const levelGlyphs: Record<string, IconName> = {
+  "level.5": "user-round",
+  "level.10": "handshake",
+  "level.15": "feather",
+  "level.20": "hourglass",
+  "level.25": "briefcase-business",
+  "level.30": "shield-check",
+  "level.40": "scale",
+  "level.50": "medal",
+  "level.75": "crown",
+  "level.100": "building-2",
+}
+
 const metals: Record<string, string> = {
   common: "#d4ccad",
   uncommon: "#a8d7ac",
@@ -34,6 +47,7 @@ export default function Medal({
   item,
 }: {
   item: {
+    id?: string
     icon: string
     rarity: string
     hero_id?: number | null
@@ -91,7 +105,10 @@ export default function Medal({
         </>
       ) : (
         <g transform="translate(26 26)">
-          <Icon size={28} name={glyphs[shape] || "star"} />
+          <Icon
+            size={28}
+            name={(!hidden && levelGlyphs[item.id ?? ""]) || glyphs[shape] || "star"}
+          />
         </g>
       )}
     </svg>

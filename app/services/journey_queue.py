@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from ..journey_models import JourneyQueue
 from ..models import (
     ArchiveCard, ArchiveItem, ArchiveOperation, BoardOption, ContractBoard,
-    Evaluation, Match, MatchParticipant, PublicProfile, RewardLedgerEntry,
+    Evaluation, Match, MatchParticipant, RewardLedgerEntry,
     SessionToken, User, utcnow,
 )
 from ..winter_models import WinterContribution
@@ -63,10 +63,11 @@ def _capture_changes(db, _context):
             # Bootstrap a player at sign-in, never on a dashboard GET or token touch.
             users.add(row.user_id)
         elif isinstance(row, User) and row in dirty:
-            if any(inspect(row).attrs[field].history.has_changes() for field in ("account_id", "xp", "timezone")):
+            if any(inspect(row).attrs[field].history.has_changes() for field in ("account_id", "xp")):
                 users.add(row.id)
-        elif isinstance(row, (RewardLedgerEntry, PublicProfile, WinterContribution)):
+        elif isinstance(row, (RewardLedgerEntry, WinterContribution)):
             users.add(row.user_id)
+            users.update(inspect(row).attrs.user_id.history.deleted)
         elif isinstance(row, (ArchiveOperation, ArchiveItem)):
             if row.scope == "REAL" or "REAL" in inspect(row).attrs.scope.history.deleted:
                 users.add(row.user_id)

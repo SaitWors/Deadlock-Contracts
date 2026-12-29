@@ -58,7 +58,8 @@ export function Inspector({ item, close }: { item: Item; close: () => void }) {
         </button>
         <Medal item={item} />
         <div className="journey-label">
-          {categories[item.category]?.[ru ? 0 : 1]} · {rarities[item.rarity]?.[ru ? 0 : 1]}
+          {categories[item.category]?.[ru ? 0 : 1]}
+          {!hidden && " · " + rarities[item.rarity]?.[ru ? 0 : 1]}
         </div>
         <h2 id="journey-title">{item.title[lang]}</h2>
         <p>{item.description[lang]}</p>
@@ -302,10 +303,15 @@ function Results({
                 <Medal item={current} />
                 <span>
                   <small>
-                    {ru ? "Серия" : "Series"} · {items.length} {ru ? "на странице" : "on this page"}
+                    {ru ? "Серия" : "Series"} · {items.filter((i) => i.earned).length} /{" "}
+                    {items.length} {ru ? "на странице" : "on this page"}
                   </small>
                   <strong>{current.title[lang]}</strong>
                   <span>{current.description[lang]}</span>
+                  <Meter label={current.title[lang]} value={current.current} max={current.target} />
+                  <span>
+                    {current.current} / {current.target}
+                  </span>
                 </span>
                 <Icon name="chevron-down" size={18} />
               </summary>
@@ -389,19 +395,17 @@ export function Catalog({
   const url = "/api/journey/achievements?" + params.toString()
   return (
     <div ref={top} tabIndex={-1} className="journey-catalog">
-      <Header>
-        {history
-          ? ru
-            ? "История достижений"
-            : "Achievement history"
-          : reward
+      {(history || reward) && (
+        <Header>
+          {history
             ? ru
-              ? "Мои награды"
-              : "My rewards"
+              ? "История достижений"
+              : "Achievement history"
             : ru
-              ? "Достижения"
-              : "Achievements"}
-      </Header>
+              ? "Мои награды"
+              : "My rewards"}
+        </Header>
+      )}
       {!history && (
         <div className="journey-filters">
           <input
@@ -426,7 +430,7 @@ export function Catalog({
           {!reward &&
             choice(
               "status",
-              ru ? "Любой статус" : "Any status",
+              ru ? "Все статусы" : "Any status",
               choices({
                 earned: ["Получены", "Earned"],
                 locked: ["Не получены", "Locked"],

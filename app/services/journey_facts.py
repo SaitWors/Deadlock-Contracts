@@ -31,6 +31,7 @@ from ..models import (
 from ..winter_models import WINTER_SEASON, WinterContribution, WinterEvent
 from .archive import aware
 from .boards import GAME_MODES
+from .evaluator import _result
 from .hero_catalog import HERO_KEYS, HERO_NAMES
 from .journey_catalog import BY_METRIC, MASTERY, RANKS_V1, ROSTER_V1
 from .journey_themes import THEMES
@@ -134,6 +135,8 @@ def _verified_games(db: Session, user: User, now: datetime, f: Facts) -> dict:
         return games
     rows = db.execute(select(
         Match.id, Match.started_at, Match.ended_at, Match.duration_s, Match.game_match_mode, Match.provider_mode_raw,
+        Match.provider, Match.is_final, Match.capabilities, Match.integrity_status, Match.settlement_source,
+        func.coalesce(MatchParticipant.scoring_status, Match.scoring_status).label("scoring_status"),
         MatchParticipant.hero_id, MatchParticipant.won, MatchParticipant.kills,
         MatchParticipant.deaths, MatchParticipant.assists, MatchParticipant.hero_damage,
         MatchParticipant.object_damage, MatchParticipant.net_worth, MatchParticipant.healing,
@@ -194,17 +197,42 @@ def _winter(db: Session, user_id: str):
     return ids, _windows(event), _utc(event.claims_end_at)
 
 
+def _supported(option, game) -> bool:
+    # Provider repair can replace a GEP match in place. Its earlier verdict
+    # alone cannot prove the original goal under the corrected facts.
+    if option.evidence_level == "INTERNAL_REVIEW":
+        return option.status == "COMPLETED" and any(
+            isinstance(fact, dict) and fact.get("source") == "internal_review"
+            and all(fact.get(k) for k in ("review_id", "decision_key", "decision_source", "reason_code"))
+            for fact in (option.facts or [])
+        )
+    if option.evidence_level != "VERIFIED_SUMMARY":
+        return False
+    # The joined row holds both the normalized match and its owner's fields.
+    try:
+        return _result(option, game, game).status == option.status
+    except (TypeError, ValueError):
+        # Historic operators can be unsupported by the current evaluator.
+        return False
+
+
 def _cases(db: Session, user_id: str, games: dict, now: datetime, f: Facts, heroes: dict):
-    # Aggregate first so multiple ledger source types cannot multiply a verdict.
-    paid = select(
-        RewardLedgerEntry.source_id, func.min(RewardLedgerEntry.created_at).label("paid_at"),
-        func.max(RewardLedgerEntry.delta).label("amount"),
+    # Use the first eligible receipt, including its actual amount. Never
+    # combine the earliest date with a later, conflicting duplicate credit.
+    receipts = select(
+        RewardLedgerEntry.source_id, RewardLedgerEntry.created_at.label("paid_at"),
+        RewardLedgerEntry.delta.label("amount"),
+        func.row_number().over(
+            partition_by=RewardLedgerEntry.source_id,
+            order_by=(RewardLedgerEntry.created_at, RewardLedgerEntry.id),
+        ).label("position"),
     ).where(
         RewardLedgerEntry.user_id == user_id,
         RewardLedgerEntry.source_type.in_(TRUSTED_REWARD_SOURCES),
         RewardLedgerEntry.asset == "XP", RewardLedgerEntry.delta > 0,
         RewardLedgerEntry.created_at <= now,
-    ).group_by(RewardLedgerEntry.source_id).subquery()
+    ).subquery()
+    paid = select(receipts).where(receipts.c.position == 1).subquery()
     confirmed = case(
         (paid.c.paid_at > BoardOption.settled_at, paid.c.paid_at),
         else_=BoardOption.settled_at,
@@ -213,7 +241,9 @@ def _cases(db: Session, user_id: str, games: dict, now: datetime, f: Facts, hero
         BoardOption.id, BoardOption.status, BoardOption.rendered_title, BoardOption.category,
         BoardOption.difficulty, BoardOption.rarity, BoardOption.required_game_match_mode,
         BoardOption.bound_match_id, BoardOption.locked_at, BoardOption.settled_at,
-        ContractBoard.game_match_mode, ContractBoard.expires_at, Evaluation.evidence_level,
+        BoardOption.conditions, BoardOption.metric, BoardOption.operator, BoardOption.target,
+        BoardOption.required_capabilities, Evaluation.facts, Evaluation.evidence_level,
+        ContractBoard.game_match_mode, ContractBoard.expires_at,
         paid.c.paid_at, paid.c.amount,
     ).join(ContractBoard, ContractBoard.id == BoardOption.board_id).join(
         Evaluation, and_(Evaluation.id == BoardOption.final_evaluation_id,
@@ -241,15 +271,11 @@ def _cases(db: Session, user_id: str, games: dict, now: datetime, f: Facts, hero
         start, end = _utc(game.started_at), _utc(game.ended_at)
         if not (_utc(option.locked_at) <= start < end <= _utc(option.expires_at)):
             continue
-        if _utc(option.settled_at) < end:
+        if _utc(option.settled_at) < end or not _supported(option, game):
             continue
         if option.status == "FAILED":
-            # Manual rejection / absence of proof isn't a failed game.
-            if option.evidence_level == "VERIFIED_SUMMARY":
-                streak = 0
-                failures += 1
-            continue
-        if option.evidence_level not in {"VERIFIED_SUMMARY", "INTERNAL_REVIEW"}:
+            streak = 0
+            failures += 1
             continue
         if not option.paid_at:
             f.summary["pending"] = True

@@ -55,9 +55,11 @@ def reconcile(db: Session, user_id: str, *, now: datetime | None = None, dry_run
     """Project one player. Caller owns the transaction, including failures."""
     from .journey_facts import build_facts
 
-    now = _utc(now or utcnow())
     if not dry_run:
         _serialize(db, user_id)
+    # A writer can commit after the initial queue poll but before the key
+    # is claimed. Snapshot the time only after acquiring the player's lock.
+    now = _utc(now or utcnow())
     facts = build_facts(db, user_id, now=now)
     state = db.get(JourneyState, user_id, populate_existing=True)
     owned = {a.achievement_id: a for a in db.scalars(
@@ -125,8 +127,8 @@ def process_next(db: Session, *, now: datetime | None = None, user_id: str | Non
     the same player waits for the delete and leaves a new invalidation. A crash
     rolls the delete back. Failed work retains its place with bounded backoff.
     """
-    now = _utc(now or utcnow())
-    ready = select(JourneyQueue.user_id).join(User).where(JourneyQueue.available_at <= now)
+    polled_at = _utc(now or utcnow())
+    ready = select(JourneyQueue.user_id).join(User).where(JourneyQueue.available_at <= polled_at)
     if user_id is not None:
         ready = ready.where(JourneyQueue.user_id == user_id)
     ready = ready.order_by(JourneyQueue.available_at, JourneyQueue.user_id).limit(1).with_for_update(
@@ -145,7 +147,7 @@ def process_next(db: Session, *, now: datetime | None = None, user_id: str | Non
         # Do not copy exception messages, player facts or SQL into the admin UI.
         reason = type(exc).__name__[:96]
         db.add(JourneyQueue(user_id=claim.user_id, pending_since=claim.pending_since,
-                            available_at=now + timedelta(seconds=min(3600, 15 * 2 ** min(8, claim.attempts))),
+                            available_at=polled_at + timedelta(seconds=min(3600, 15 * 2 ** min(8, claim.attempts))),
                             attempts=claim.attempts + 1, last_error=reason))
         log.warning("Journey refresh deferred (%s), attempt %d", reason, claim.attempts + 1)
     return True

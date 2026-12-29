@@ -112,7 +112,7 @@ export function ItemLine({ item, compact = false }: { item: Item; compact?: bool
       <Medal item={item} />
       <span>
         <small>
-          {rarities[item.rarity]?.[ru ? 0 : 1]}
+          {hidden ? (ru ? "Секретное" : "Secret") : rarities[item.rarity]?.[ru ? 0 : 1]}
           {data.favorites.includes(item.id) && <Icon name="star" size={14} />}
         </small>
         <strong>{label}</strong>

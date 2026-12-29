@@ -61,6 +61,7 @@ def game(db, user, index, hero=65, **fields):
     )
     db.add(row)
     db.flush()
+    fields.setdefault("assists", 10)
     db.add(MatchParticipant(match_id=row.id, account_id=user.account_id, hero_id=hero, **fields))
     db.flush()
     return row
@@ -146,7 +147,7 @@ def test_boundaries_same_match_replay_and_corrected_ledger(data):
     add_case(db, user, match, board=board, category="ECONOMY")
     # Older moderation paths may have credited the same assignment too.
     db.add(RewardLedgerEntry(user_id=user.id, source_type="AUTO_REVIEW", source_id=opt.id,
-                             created_at=NOW, delta=1000, balance_after=2000))
+                             created_at=NOW, delta=2000, balance_after=3000))
     db.flush()
     a = build_facts(db, user.id, now=NOW)
     b = build_facts(db, user.id, now=NOW)
@@ -203,7 +204,7 @@ def test_the_closing_match_belongs_to_the_player_and_has_a_valid_verdict(data):
     facts = build_facts(db, user.id, now=NOW)
     assert facts.summary["pending"] and facts.summary["verified_matches"] == 3
     assert "wins" not in facts.values and "completed" not in facts.values
-    assert not facts.dates
+    assert all(DEFINITIONS[key].source == "matches" for key in facts.dates)
 
 
 def test_card_provenance_v1_slots_rarity_duplicates_and_catalog_expansion(data):
@@ -332,3 +333,20 @@ def test_real_normalizer_and_worker_supply_required_trust_flags(data, match_mode
     assert f.values["hero.65.contracts"] == f.values["mode." + mode] == 1
     assert f.values["assists"] == 10 and "hero.65.win_clean.1" in f.dates
     assert f.values.get("damage") is None
+
+
+def test_old_settlement_cannot_outlive_a_corrected_provider_result(data):
+    db, user = data
+    match = game(db, user, 0, assists=20)
+    add_case(db, user, match)
+    assert build_facts(db, user.id, now=NOW).values["completed"] == 1
+    # Simulate the independent provider replacing a stale summary before the
+    # historical assignment itself has been reexamined.
+    participant = db.query(MatchParticipant).filter_by(match_id=match.id).one()
+    for corrected in (None, 4):
+        participant.assists = corrected
+        db.flush()
+        facts = build_facts(db, user.id, now=NOW)
+        assert facts.values.get("completed", 0) == 0
+        assert facts.values.get("xp", 0) == 0
+        assert facts.summary["verified_matches"] == 1

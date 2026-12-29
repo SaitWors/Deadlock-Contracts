@@ -41,7 +41,10 @@ function Banner({ player }: { player: Player }) {
     (i) => !i.earned && i.enabled && i.rewards.length > 0 && i.target > (data.metrics.level || 1),
   )
   return (
-    <header className="journey-banner">
+    <header
+      className="journey-banner"
+      style={{ "--journey-city": 'url("/static/assets/city/eclipse.webp")' } as React.CSSProperties}
+    >
       <div className="journey-player">
         <div className="journey-identity">
           <div className="journey-avatar">
@@ -212,6 +215,11 @@ export default function Journey({ player, csrf, profile, analysis }: Props) {
     if (data?.status !== "pending" || busy) return
     let timer: number
     const controller = new AbortController()
+    const deadline = window.setTimeout(() => {
+      controller.abort()
+      window.clearTimeout(timer)
+      setDelayed(true)
+    }, 75000)
     let attempts = 0
     setDelayed(false)
     const poll = async () => {
@@ -222,8 +230,13 @@ export default function Journey({ player, csrf, profile, analysis }: Props) {
           setData(next)
           return
         }
-      } catch {
+      } catch (reason) {
         if (controller.signal.aborted) return
+        if (reason instanceof ApiError && reason.status === 401) {
+          open(null)
+          setData(null)
+          return
+        }
       }
       if (++attempts < 8) timer = window.setTimeout(poll, Math.min(10000, 2000 * attempts))
       else setDelayed(true)
@@ -231,6 +244,7 @@ export default function Journey({ player, csrf, profile, analysis }: Props) {
     timer = window.setTimeout(poll, 2000)
     return () => {
       window.clearTimeout(timer)
+      window.clearTimeout(deadline)
       controller.abort()
     }
   }, [data?.status, busy, setData])
@@ -255,6 +269,11 @@ export default function Journey({ player, csrf, profile, analysis }: Props) {
       }
       return true
     } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        open(null)
+        setData(null)
+        return false
+      }
       setError(
         reason instanceof ApiError && reason.status === 429
           ? ru

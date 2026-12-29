@@ -20,7 +20,7 @@ from app.journey_backfill import replay
 from app.journey_models import (
     JourneyAward, JourneyAwardEvent, JourneyPolicy, JourneyPreference, JourneyQueue, JourneyState,
 )
-from app.models import ArchiveCard, ArchiveItem, ArchiveOperation, RewardLedgerEntry, SessionToken, User, utcnow
+from app.models import ArchiveCard, Match, MatchParticipant, RewardLedgerEntry, SessionToken, User, utcnow
 from app.services import journey_engine as engine
 from app.services.archive import aware
 
@@ -32,6 +32,8 @@ def factory(tmp_path):
     @event.listens_for(bind, "connect")
     def _foreign_keys(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
+        # Disposable fixture. Avoid forcing every individual CREATE TABLE to disk.
+        connection.execute("PRAGMA synchronous=OFF")
 
     Base.metadata.create_all(bind)
     try:
@@ -81,6 +83,20 @@ def test_flush_rollback_coalescing_and_login_bootstrap(factory):
         assert not db.get(JourneyQueue, user.id)
 
 
+def test_snapshot_time_follows_claim_even_when_work_was_pending(factory, monkeypatch):
+    with factory.begin() as db:
+        card, = _art(db)
+        polled = utcnow()
+        card.published_at = polled + timedelta(milliseconds=1)
+    # A second source update can commit between initiating the poll and
+    # claiming a previously queued player's key.
+    clock = iter((polled, polled + timedelta(milliseconds=2)))
+    monkeypatch.setattr(engine, "utcnow", lambda: next(clock))
+    with factory.begin() as db:
+        assert engine.process_next(db)
+        assert db.get(JourneyAward, ("artist", "published.1"))
+
+
 def test_exact_threshold_overflow_and_repeated_correction(factory):
     with factory.begin() as db:
         cards = _art(db, count=11)
@@ -109,6 +125,30 @@ def test_exact_threshold_overflow_and_repeated_correction(factory):
                          .where(JourneyAwardEvent.action == "revoke")) == "published.10"
         assert db.get(User, "artist").xp == 837
         assert _count(db, RewardLedgerEntry) == 0
+
+
+def test_revised_match_trust_recomputes_all_linked_players_and_records(factory):
+    with factory.begin() as db:
+        players = [User(account_id=i) for i in (512, 402)]
+        end = utcnow() - timedelta(hours=1)
+        game = Match(external_match_id=23450123, provider="deadlock_api", settlement_source="DEADLOCK_API",
+                     integrity_status="SERVER_VERIFIED", game_match_mode="STANDARD", mode_confidence="HIGH",
+                     mode_classifier_version="test", started_at=end - timedelta(minutes=35), ended_at=end)
+        db.add_all([*players, game])
+        db.flush()
+        db.add_all([MatchParticipant(match_id=game.id, account_id=p.account_id, hero_id=1,
+                                     assists=20, won=True) for p in players])
+    assert engine.process_batch(factory) == 2
+    with factory.begin() as db:
+        for player in players:
+            assert db.get(JourneyAward, (player.id, "best_assists.20"))
+            assert db.get(JourneyState, player.id).record_history
+        db.get(Match, game.id).integrity_status = "CLIENT_ATTESTED_GEP"
+    assert engine.process_batch(factory) == 2
+    with factory() as db:
+        assert not _count(db, JourneyAward)
+        for player in players:
+            assert not db.get(JourneyState, player.id).record_history
 
 
 def test_policy_reenable_and_account_deletion_cleanup(factory):

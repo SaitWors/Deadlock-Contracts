@@ -55,10 +55,6 @@ jobs:
           python -m pip install -r requirements-dev.txt
           python -m pip check
 
-      - name: Audit Python dependencies
-        run: |
-          python -m pip_audit -r requirements.txt
-
       - name: Compile Python
         run: |
           python -m compileall -q app alembic tests scripts relay
@@ -79,6 +75,11 @@ jobs:
 
       - name: Test Relay manager and session
         run: python -m unittest discover -s relay -p 'test_*.py'
+
+      - name: Audit Python dependencies
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip_audit -r requirements.txt
 
   frontend:
     name: Frontend / format + types + build

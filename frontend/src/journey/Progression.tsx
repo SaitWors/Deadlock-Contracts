@@ -225,6 +225,7 @@ export function Track({ preview = false }: { preview?: boolean }) {
           <button
             key={item.id}
             className="journey-stop"
+            aria-label={`${ru ? "Уровень" : "Level"} ${item.target} · ${item.title[lang]}`}
             data-locked={!item.earned}
             onClick={() => open(item)}
           >
@@ -249,9 +250,10 @@ export function Goals({ preview = false }: { preview?: boolean }) {
   const { data, ru, lang, locale, save, busy } = useJourney()
   const { goals, heroes } = data
   const [editing, setEditing] = useState<number | null>(null)
+  const list = goals.map(({ metric, target }) => ({ metric, target }))
   const firstAvailable = () =>
     ["completed", "hard", "level", "cards", "packs", "days"].find(
-      (v) => !goals.some((g) => g.metric === v),
+      (v) => !list.some((g) => g.metric === v),
     ) || "completed"
   const [metric, setMetric] = useState(firstAvailable)
   const [target, setTarget] = useState("")
@@ -278,7 +280,6 @@ export function Goals({ preview = false }: { preview?: boolean }) {
   const maxima: Record<string, number> = { level: 500, cards: 10000, achievements: data.total }
   const max = metric.endsWith(".level") ? 10 : (maxima[metric] ?? 1000000)
   const duplicate = goals.some((g, i) => g.metric === metric && i !== editing)
-  const list = goals.map(({ metric, target }) => ({ metric, target }))
   const clear = () => {
     setEditing(null)
     setTarget("")
@@ -290,14 +291,7 @@ export function Goals({ preview = false }: { preview?: boolean }) {
     if (duplicate || !Number.isInteger(next.target) || next.target < 1 || next.target > max) return
     if (editing === null) list.push(next)
     else list[editing] = next
-    if (await save({ goals: list })) {
-      clear()
-      setMetric(
-        ["completed", "hard", "level", "cards", "packs", "days"].find(
-          (v) => !list.some((g) => g.metric === v),
-        ) || "completed",
-      )
-    }
+    if (await save({ goals: list })) clear()
   }
   return (
     <div className="journey-goals">
