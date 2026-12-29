@@ -2,9 +2,12 @@ import { useState } from "react"
 import { useLanguage } from "../i18n"
 import Icon from "../icons/Icon"
 import { avatarSource, coverSource, standard } from "./profile-design"
-import type { Profile } from "./types"
+import type { JourneyInsignia, Profile } from "./types"
+import Medal from "../journey/Medal"
 
-export function ProfileCover({ profile }: { profile: Profile }) {
+type PortraitProps = { profile: Profile; decoration?: JourneyInsignia | null }
+
+export function ProfileCover({ profile, decoration }: PortraitProps) {
   const ru = useLanguage().language === "ru"
   const { effect, position, shade, height } = profile.appearance ?? standard
   const source = coverSource(profile)
@@ -17,6 +20,11 @@ export function ProfileCover({ profile }: { profile: Profile }) {
           src={source}
           style={{ objectPosition: `60% ${position}%`, opacity: 1 - shade / 100 }}
         />
+      )}
+      {decoration && (
+        <div aria-hidden="true" className="dossier-medal-print" data-grade={decoration.rarity}>
+          <Medal item={{ ...decoration, earned: true }} />
+        </div>
       )}
       {effect !== "none" && (
         <>
@@ -61,7 +69,7 @@ export function ProfileCover({ profile }: { profile: Profile }) {
   )
 }
 
-export function ProfilePortrait({ profile }: { profile: Profile }) {
+export function ProfilePortrait({ profile, decoration }: PortraitProps) {
   const { frame, shape } = profile.appearance ?? standard
   const [broken, setBroken] = useState<string>()
   const src = avatarSource(profile)
@@ -73,6 +81,11 @@ export function ProfilePortrait({ profile }: { profile: Profile }) {
       ) : (
         <span className="dossier-avatar dossier-avatar-fallback">
           {initial || <Icon name="user-round" />}
+        </span>
+      )}
+      {decoration && (
+        <span className="dossier-pin">
+          <Medal item={{ ...decoration, earned: true }} />
         </span>
       )}
       {(frame === "orbit" || frame === "rays") && (

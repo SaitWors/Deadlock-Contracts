@@ -3396,11 +3396,29 @@ def _recover_unexpected_job_error(
     return True
 
 
+def _poll_journey_ranks(next_at: float) -> float:
+    if time.monotonic() < next_at:
+        return next_at
+    try:
+        from .services.journey_rank import observe_ranks
+
+        observe_ranks(SessionLocal)
+    except Exception as exc:
+        # Keep names, profile slugs and query parameters out of worker logs.
+        log.warning("Journey rank observation deferred (%s)", type(exc).__name__)
+        return time.monotonic() + 300
+    return time.monotonic() + 3600
+
+
 def run() -> None:
+    from .services.journey_engine import process_batch as refresh_journeys
+
     init()
     log.info("Worker %s started; provider=%s", WORKER_ID, settings.provider)
     next_maintenance_at = time.monotonic() + 60
     next_analytics_cleanup_at = next_maintenance_at
+    next_journey_at = 0.0
+    next_rank_at = 0.0
     while True:
         did_work = False
         if time.monotonic() >= next_analytics_cleanup_at:
@@ -3539,6 +3557,17 @@ def run() -> None:
                         exc,
                         owner=owner,
                     )
+        # Give match verification priority and bound work per polling cycle.
+        if time.monotonic() >= next_journey_at:
+            try:
+                refreshed = refresh_journeys(SessionLocal)
+                next_journey_at = time.monotonic() + 1
+            except Exception:
+                log.exception("Journey queue polling failed")
+                next_journey_at = time.monotonic() + 30
+            else:
+                if not did_work and not refreshed:
+                    next_rank_at = _poll_journey_ranks(next_rank_at)
         if not did_work:
             time.sleep(settings.worker_poll_seconds)
 

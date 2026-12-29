@@ -198,3 +198,20 @@ html[data-motion=full] .dossier-card-showcase button:is(:hover,:focus-visible) {
   .dossier-toolbar>.dc-ghost {flex:1;min-width:120px}
   html[data-theme] .community-page .dossier-view h2 {font-size:15px}
 }
+
+/* Player-selected ink, portrait pin and row of up to three earned seals. */
+.dossier-earned-title {color:#ebc679;font:600 1rem/1.6 var(--dossier-type);letter-spacing:.04em}
+.dossier-medallions {display:flex;flex-wrap:wrap;list-style:none;padding:0;gap:14px;margin:18px 0}
+.dossier-medallions li {flex:1 1 98px;text-align:center;font-size:.95rem;color:var(--ns-text)}
+.dossier-medallions svg.journey-medal {display:block;width:min(96px,100%);margin:0 auto 6px}
+.dossier-medal-print {position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;color:#dfc989;
+ background:repeating-radial-gradient(circle at center,transparent 0 33px,#edcc8726 34px 35px),#1511285c}
+.dossier-medal-print[data-grade=legendary] {background-color:#81450840}
+.dossier-medal-print[data-grade=mythic] {background-color:#831a1245}
+.dossier-medal-print .journey-medal {height:84%;width:auto;position:absolute;opacity:.85}
+.dossier-header[data-medal-frame] {--seal:#dbbf82}
+.dossier-header[data-medal-frame=rare] {--seal:#90cbe3}
+.dossier-header[data-medal-frame=epic] {--seal:#c9a9ee}
+.dossier-header[data-medal-frame=mythic] {--seal:#ff937b}
+.dossier-header[data-medal-frame] .profile-portrait {outline:5px double var(--seal);outline-offset:1px}
+.dossier-pin {position:absolute;right:-11%;bottom:-10%;width:44%;z-index:1}

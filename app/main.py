@@ -36,6 +36,8 @@ from .companion_feedback import router as companion_feedback_router
 from .contract_relay import build_admin_router as build_contract_relay_admin_router, player_router as contract_relay_player_router
 from .relay_protocol import build_admin_router as build_relay_protocol_admin_router, router as relay_protocol_router
 from .personal_progress import router as personal_progress_router
+from .journey import build_admin_router as build_journey_admin_router, router as journey_router
+from .services.journey_view import public_decoration
 from .foundation_banner import router as foundation_banner_router
 from .foundation_overview import router as foundation_overview_router
 from .services.personal_progress import build_personal_progress
@@ -600,6 +602,7 @@ app.include_router(community_router)
 app.include_router(case_completion_router)
 app.include_router(companion_feedback_router)
 app.include_router(personal_progress_router)
+app.include_router(journey_router)
 app.include_router(foundation_banner_router)
 app.include_router(foundation_overview_router)
 app.include_router(contract_relay_player_router)
@@ -932,6 +935,7 @@ def _public_profile_payload(db: Session, user: User, profile: PublicProfile, *, 
         "show_bureau": bool(profile.show_bureau),
         "showcase_order": profile.showcase_order or ["contracts", "achievements", "bureau"],
         "featured_achievement": featured["id"] if featured else None,
+        "journey": public_decoration(db, profile, achievements),
         "achievements": achievements if private else [item for item in achievements if item["earned"]],
         "bureau": profile_bureau(db, user.id) if private or profile.show_bureau else None,
         "links": dict(profile.links or {}) if (private or profile.show_links) else {},
@@ -1437,6 +1441,7 @@ def _require_reward_owner(owner: User = Depends(_require_owner)) -> User:
 from .community_operations import build_router as build_community_operations_router
 
 app.include_router(build_community_operations_router(_require_permission))
+app.include_router(build_journey_admin_router(_require_owner))
 
 from .hero_votes import build_router as build_hero_votes_router
 

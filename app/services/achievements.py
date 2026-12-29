@@ -35,7 +35,10 @@ def awarded_contract_filter(user_id: str):
 
 
 def achievement_collection(db: Session, user_id: str) -> dict:
-    statement = select(BoardOption, ContractBoard.game_match_mode).join(
+    statement = select(
+        BoardOption.settled_at, BoardOption.difficulty, BoardOption.rarity,
+        BoardOption.category, ContractBoard.game_match_mode,
+    ).join(
         ContractBoard, ContractBoard.id == BoardOption.board_id
     ).where(
         ContractBoard.user_id == user_id,
@@ -49,7 +52,8 @@ def achievement_collection(db: Session, user_id: str) -> dict:
         statement = statement.where(BoardOption.id.not_in(excluded))
     dates: dict[str, list] = {key: [] for key in ("completed", "hard", "extreme", "rare", "modes", "categories")}
     modes, categories = set(), set()
-    for option, mode in db.execute(statement):
+    for option in db.execute(statement):
+        mode = option.game_match_mode
         at = option.settled_at.replace(tzinfo=timezone.utc) if option.settled_at.tzinfo is None else option.settled_at
         dates["completed"].append(at)
         for key, matches in (

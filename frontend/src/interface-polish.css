@@ -204,22 +204,9 @@
 .community-head {
   border-color: #ffffff10;
 }
-.community-panel,.achievement-card,.community-collection-summary,.leaderboard-mine {
+.community-panel,.leaderboard-mine {
   border-radius: 18px;
   border-color: #ffffff14;
-}
-.achievement-card {
-  background: #171f19;
-  padding: 26px;
-}
-.achievement-card.earned {
-  background: linear-gradient(160deg, #243425, #151d18);
-  border-color: #91b28230;
-}
-.achievement-card h2 {
-  font-family: var(--font-body);
-  font-size: 19px;
-  line-height: 1.35;
 }
 .community-empty {
   border-radius: 18px;

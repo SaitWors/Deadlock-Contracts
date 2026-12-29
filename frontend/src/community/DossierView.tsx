@@ -9,6 +9,7 @@ import { contractTitle, useLanguage } from "../i18n"
 import { Seal } from "./Shared"
 import type { Module, Profile } from "./types"
 import CardPreview from "../archive/CardPreview"
+import Medal from "../journey/Medal"
 import "./dossier.css"
 
 export function visibleProfile(profile: Profile): Profile {
@@ -29,6 +30,10 @@ export function visibleProfile(profile: Profile): Profile {
       next_level_xp: profile.show_stats ? profile.player.next_level_xp : null,
     },
     achievements,
+    journey:
+      profile.is_public && profile.show_stats && profile.show_achievements && profile.show_showcase
+        ? profile.journey
+        : null,
     featured_achievement: achievements.some((item) => item.id === profile.featured_achievement)
       ? profile.featured_achievement
       : null,
@@ -126,7 +131,13 @@ export default function DossierView({
   const { language, locale } = useLanguage()
   const ru = language === "ru"
   const { player, stats, bureau } = profile
+  const decoration =
+    profile.is_public && profile.show_stats && profile.show_achievements && profile.show_showcase
+      ? profile.journey
+      : null
+  const medals = decoration?.medals ?? []
   const earned = profile.achievements.filter((item) => item.earned)
+  const remaining = earned.filter((item) => !medals.some((m) => m.id === item.id))
   const featured = earned.find((item) => item.id === profile.featured_achievement)
   const cards = profile.show_cards || onCollection ? profile.cards : undefined
   const hasCards = Boolean(cards?.length)
@@ -196,25 +207,35 @@ export default function DossierView({
     ),
     achievements: profile.show_achievements &&
       profile.show_stats &&
-      (earned.length > 0 || onCollection) && (
+      (earned.length > 0 || medals.length > 0 || onCollection) && (
         <section className="dossier-module">
           <header>
             <h2>
               <Icon name="medal" />
               {ru ? "Печати" : "Seals"}
             </h2>
-            <span>{earned.length}</span>
+            <span>{remaining.length + medals.length}</span>
           </header>
-          {earned.length ? (
+          {medals.length > 0 && (
+            <ul className="dossier-medallions">
+              {medals.map((m) => (
+                <li key={m.id}>
+                  <Medal item={{ ...m, earned: true }} />
+                  <span>{m.title[language]}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {remaining.length ? (
             <ul className="dossier-seals">
-              {earned.map((item) => (
+              {remaining.map((item) => (
                 <li key={item.id} title={item.description[language]}>
                   <Seal item={item} />
                   <span>{item.title[language]}</span>
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : medals.length ? null : (
             <p className="dossier-empty">
               {ru ? "Пока нет полученных печатей." : "No seals earned yet."}
             </p>
@@ -263,12 +284,15 @@ export default function DossierView({
       data-layout={design.layout}
       data-font={design.font}
     >
-      <div className="dossier-header">
-        <ProfileCover profile={profile} />
+      <div className="dossier-header" data-medal-frame={decoration?.frame?.rarity}>
+        <ProfileCover profile={profile} decoration={decoration?.background} />
         <div className="dossier-identity">
-          <ProfilePortrait profile={profile} />
+          <ProfilePortrait profile={profile} decoration={decoration?.frame} />
           <div className="dossier-title">
             <h1>{player.display_name}</h1>
+            {decoration?.title && (
+              <div className="dossier-earned-title">{decoration.title.title[language]}</div>
+            )}
             <div className="dossier-handle">
               <span>@{profile.slug}</span>
               {player.badges

@@ -86,7 +86,18 @@ export type ProfileDesign = {
   layout: "right" | "left" | "column"
   gallery: "row" | "fan" | "focus"
 }
+export type JourneyInsignia = Pick<Achievement, "id" | "title"> & {
+  icon: string
+  rarity: string
+  hero_id: number | null
+}
 export type Profile = {
+  journey?: {
+    medals: JourneyInsignia[]
+    title: JourneyInsignia | null
+    frame: JourneyInsignia | null
+    background: JourneyInsignia | null
+  } | null
   appearance?: ProfileDesign
   looks?: { name: string; appearance: ProfileDesign }[]
   design_revision?: number

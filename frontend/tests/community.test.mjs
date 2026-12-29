@@ -710,6 +710,52 @@ test("profile draft survives locale change, guest preview and a rejected save", 
   await api.act(async () => root.unmount())
 })
 
+test("Journey pins a top-100 goal without sending a score and shows the best observed rank", async () => {
+  const writes = []
+  const data = {
+    updated_at: "2026-12-01T10:00:00Z",
+    status: "ready",
+    total: 852,
+    earned: 5,
+    records: [],
+    goals: [],
+    heroes: [],
+  }
+  const { doc, w, api } = runtime(async (url, init) => {
+    assert.equal(url, "/api/journey")
+    if (init.method === "PATCH") {
+      const body = JSON.parse(init.body)
+      writes.push({ body, csrf: init.headers.get("X-CSRF-Token") })
+      data.goals = body.goals.map((goal) => ({ ...goal, current: 8, complete: true }))
+    }
+    return response({ ...data })
+  }, "en")
+  w.history.replaceState(null, "", "/#progress/goals")
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "journey", {
+      player: { id: "test-player" },
+      csrf: "token",
+    })
+  })
+  const select = doc.querySelector(".journey-goals select")
+  await api.act(async () => {
+    select.value = "rank"
+    select.dispatchEvent(new w.Event("change", { bubbles: true }))
+  })
+  assert.match(doc.body.textContent, /hourly snapshots/)
+  const target = doc.querySelector(".journey-goals input")
+  assert.equal(target.max, "100")
+  await api.act(async () => inputValue(w, target, "10"))
+  await api.act(async () => button(doc, "Pin goal").click())
+  assert.deepEqual(writes, [{ body: { goals: [{ metric: "rank", target: 10 }] }, csrf: "token" }])
+  assert.match(doc.querySelector(".journey-goal").textContent, /8 \/ 10/)
+  assert.equal(doc.querySelector(".journey-goal progress").position, 1)
+  await api.act(async () => button(doc, "Remove").click())
+  assert.deepEqual(writes[1].body, { goals: [] })
+  await api.act(async () => root.unmount())
+})
+
 test("earned achievement filter shows an honest empty state", async () => {
   const { doc, api } = runtime(
     async () =>

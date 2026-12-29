@@ -235,6 +235,9 @@ def reconcile(db, now=None):
     if contributions:
         stmt = _insert(db, WinterContribution).on_conflict_do_nothing(index_elements=["event_id", "option_id"])
         db.execute(stmt, contributions)
+        # Core bulk inserts bypass the ORM flush hooks used by Journey.
+        from .journey_queue import enqueue_sources
+        enqueue_sources(db, [select(User.id).where(User.id.in_({c["user_id"] for c in contributions}))])
     event.checked_at = now
     event.check_failed = False
     db.commit()
