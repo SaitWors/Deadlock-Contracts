@@ -151,6 +151,41 @@ def test_revised_match_trust_recomputes_all_linked_players_and_records(factory):
             assert not db.get(JourneyState, player.id).record_history
 
 
+def test_chapter_requires_all_four_earned_trials_across_policy_changes_and_corrections(factory):
+    from test_journey_facts import NOW, add_case, game
+
+    trial, chapter = "hero.65.damage.180000", "hero.65.chapter.4"
+    with factory.begin() as db:
+        user = User(account_id=83)
+        db.add_all([user, JourneyPolicy(achievement_id=trial, enabled=False)])
+        db.flush()
+        for i in range(3):
+            match = game(db, user, i, hero=65, won=True, kills=1, deaths=0, hero_damage=60000)
+            add_case(db, user, match)
+    with factory.begin() as db:
+        engine.reconcile(db, user.id, now=NOW)
+        assert not db.get(JourneyAward, (user.id, trial))
+        assert not db.get(JourneyAward, (user.id, chapter))
+        assert db.get(JourneyState, user.id).values["hero.65.chapter"] == 3
+        assert engine.reconcile(db, user.id, now=NOW, dry_run=True)["created"] == 0
+        db.get(JourneyPolicy, trial).enabled = True
+    with factory.begin() as db:
+        assert engine.reconcile(db, user.id, now=NOW, dry_run=True)["created"] == 2
+        assert engine.reconcile(db, user.id, now=NOW)["created"] == 2
+        assert db.get(JourneyState, user.id).values["hero.65.chapter"] == 4
+        db.get(JourneyPolicy, trial).enabled = False
+    with factory.begin() as db:
+        # Pausing new grants leaves previously verified trials intact.
+        assert engine.reconcile(db, user.id, now=NOW)["revoked"] == 0
+        assert db.get(JourneyAward, (user.id, chapter))
+        db.scalar(select(MatchParticipant).filter_by(match_id=match.id)).hero_damage -= 1
+    with factory.begin() as db:
+        engine.reconcile(db, user.id, now=NOW)
+        assert not db.get(JourneyAward, (user.id, trial))
+        assert not db.get(JourneyAward, (user.id, chapter))
+        assert db.get(JourneyState, user.id).values["hero.65.chapter"] == 3
+
+
 def test_policy_reenable_and_account_deletion_cleanup(factory):
     with factory.begin() as db:
         _art(db)

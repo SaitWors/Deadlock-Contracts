@@ -32,7 +32,7 @@ def _records(state: JourneyState, summary: dict) -> list[dict]:
     for key, row in current.items():
         old = previous.get(key)
         if old and row["value"] == old["value"]:
-            if row.get("at") == old.get("at"):
+            if row == old:
                 continue
             # A correction can shift the first occurrence of an unchanged record.
             history = [r for r in history if r["id"] != key or r["value"] != row["value"]]
@@ -60,12 +60,13 @@ def reconcile(db: Session, user_id: str, *, now: datetime | None = None, dry_run
     # A writer can commit after the initial queue poll but before the key
     # is claimed. Snapshot the time only after acquiring the player's lock.
     now = _utc(now or utcnow())
-    facts = build_facts(db, user_id, now=now)
-    state = db.get(JourneyState, user_id, populate_existing=True)
     owned = {a.achievement_id: a for a in db.scalars(
         select(JourneyAward).where(JourneyAward.user_id == user_id).execution_options(populate_existing=True)
     )}
     disabled = set(db.scalars(select(JourneyPolicy.achievement_id).where(JourneyPolicy.enabled.is_(False))))
+    # A pause blocks new trials. Owned trials still require current evidence.
+    facts = build_facts(db, user_id, now=now, blocked_trials=disabled - owned.keys())
+    state = db.get(JourneyState, user_id, populate_existing=True)
     counts = {"created": 0, "updated": 0, "revoked": 0, "earned": len(owned)}
     # build_facts indexes only observed metric families. Compare grant candidates
     # and existing entitlements, never sweep all definitions for every player.

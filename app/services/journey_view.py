@@ -7,15 +7,16 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..journey_models import JourneyAward, JourneyPolicy, JourneyPreference, JourneyQueue, JourneyState
+from ..journey_models import JourneyAward, JourneyPolicy, JourneyPreference, JourneyQueue, JourneyRank, JourneyState
 from ..models import PublicProfile, User, utcnow
 from .achievements import CATALOG, achievement_collection
+from .archive import aware
 from .bureau_operations import TEMPLATES
 from .hero_catalog import HERO_NAMES
-from .journey_catalog import DEFINITIONS, Definition, active_seasons
+from .journey_catalog import DEFINITIONS, RARITIES, Definition, active_seasons
+from .journey_facts import chapter_trials, periods_from_calendar
 from .progression import progression_from_xp
 
-RARITIES = ("common", "uncommon", "rare", "epic", "legendary", "mythic")
 SLOTS = ("title", "frame", "background")
 LIMITS = {"completed": 1_000_000, "hard": 1_000_000, "xp": 1_000_000, "level": 500,
           "cards": 10_000, "packs": 1_000_000, "days": 1_000_000, "streak": 1_000_000,
@@ -59,6 +60,9 @@ for item in CATALOGUE.values():
 PERMANENT = frozenset(i.id for i in CATALOGUE.values() if not i.season and i.enabled)
 SECRET_IDS = {i.id: f"sealed-{n}" for n, i in enumerate(i for i in CATALOGUE.values() if i.secret)}
 LIMITS["achievements"] = len(PERMANENT)
+LIMITS["rank"] = 100
+CHAPTERS = {trial: item.id for item in DEFINITIONS.values() if item.metric.endswith(".chapter")
+            for trial in chapter_trials(item.hero_id)}
 
 
 def rewards(item: Definition) -> list[str]:
@@ -137,8 +141,11 @@ class Journey:
         self.state = db.get(JourneyState, user.id)
         self.pref = db.get(JourneyPreference, user.id) or JourneyPreference(
             user_id=user.id, goals=[], favorites=[], showcase=[], publish=False)
-        self.disabled, self.paused = set(), set()
+        self.disabled, self.paused, self.recent_edits = set(), set(), set()
+        cohort_start = utcnow() - timedelta(days=30)
         for policy in db.scalars(select(JourneyPolicy)):
+            if aware(policy.updated_at) >= cohort_start:
+                self.recent_edits.add(policy.achievement_id)
             if not policy.enabled:
                 self.disabled.add(policy.achievement_id)
             if not policy.reward_enabled:
@@ -153,6 +160,15 @@ class Journey:
         self.heroes = {h["hero_id"]: h for h in self.data.get("heroes", [])}
         self.values = dict(self.state.values if self.state else {})
 
+        # Use the same availability for the fraction, recommendations and filters.
+        # Only visit affected families, not the entire catalogue on every read.
+        self.disabled.update(CHAPTERS[k] for k in self.disabled - self.dates.keys() if k in CHAPTERS)
+        limits = dict(self.data.get("archive_limits", {}))
+        for hero_id, hero in self.heroes.items():
+            limits[f"hero.{hero_id}.ranks"] = hero.get("available_card_ranks", 0)
+            limits[f"hero.{hero_id}.cards"] = int(hero.get("any_card_available", False))
+        for metric, ceiling in limits.items():
+            self.disabled.update(i.id for i in BY_METRIC.get(metric, ()) if i.target > ceiling and i.id not in self.dates)
         self.total = len(PERMANENT) - len(PERMANENT.intersection(self.disabled))
         self.earned = sum(k in PERMANENT and k not in self.disabled for k in self.dates)
         self.values["achievements"] = self.earned
@@ -161,14 +177,7 @@ class Journey:
         return bool(item.season and item.season not in self.seasons)
 
     def enabled(self, item):
-        if not item.enabled or item.id in self.disabled:
-            return False
-        hero = self.heroes.get(item.hero_id)
-        if hero and item.metric == f"hero.{item.hero_id}.ranks":
-            return item.target <= hero.get("available_card_ranks", 0)
-        if hero and item.metric == f"hero.{item.hero_id}.cards":
-            return hero.get("any_card_available", False)
-        return True
+        return item.enabled and item.id not in self.disabled
 
     def available(self, item):
         return self.enabled(item) and not self.archived(item)
@@ -252,7 +261,8 @@ class Journey:
                                         0 if self.hidden(i) else i.target))
         start = (page - 1) * limit
         batch = results[start:start + limit]
-        rates = observed_percentages(self.db, [i for i in batch if self.available(i) and i.id not in self.disabled])
+        # Never include snapshots from a pause in the denominator after re-enabling a rule.
+        rates = observed_percentages(self.db, [i for i in batch if self.available(i) and i.id not in self.recent_edits])
         return {"items": [self.render(i, rates) for i in batch], "total": len(results), "page": page, "limit": limit}
 
     def nearest(self):
@@ -278,20 +288,41 @@ class Journey:
         status = ("unavailable" if queued and queued.last_error else "pending" if queued
                   else "ready" if self.state else "untracked")
         dates = sorted(self.dates, key=lambda k: (self.dates[k] or "", k), reverse=True)
-        rarest = max(dates, key=lambda k: RARITIES.index(CATALOGUE[k].rarity), default=None)
+        # A tie does not move the date of the first seal of this rarity.
+        rarest = max(reversed(dates), key=lambda k: RARITIES.index(CATALOGUE[k].rarity), default=None)
         latest = [self.render(CATALOGUE[k]) for k in dates[:10]]
         equipped = {}
         for slot in SLOTS:
             key = getattr(pref, slot + "_id")
             equipped[slot] = self.render(CATALOGUE[key]) if self.owned(key, slot) else None
-        goals = [{**g, "current": self.values.get(g["metric"], 0)} for g in pref.goals if g["metric"] in LIMITS]
+        records = list(self.data.get("records", []))
+        rank = self.db.get(JourneyRank, self.user.id)
+        if rank:
+            self.values["rank"] = rank.rank
+            records.append({"id": "rank", "title": {"ru": "Лучшее место в общем рейтинге",
+                                                     "en": "Best all-time leaderboard position"},
+                            "value": rank.rank, "at": iso(rank.observed_at)})
+        if rarest and self.dates[rarest]:
+            medal = CATALOGUE[rarest]
+            records.append({"id": "rarest", "at": self.dates[rarest], "value": RARITIES.index(medal.rarity) + 1,
+                            "title": {"ru": "Редчайшая печать · " + medal.title["ru"],
+                                      "en": "Rarest seal · " + medal.title["en"]},
+                            "caption": {"ru": ("Обычное", "Необычное", "Редкое", "Эпическое", "Легендарное",
+                                               "Мифическое")[RARITIES.index(medal.rarity)],
+                                        "en": medal.rarity.title()}})
+        goals = []
+        for g in pref.goals:
+            if g["metric"] not in LIMITS:
+                continue
+            current = self.values.get(g["metric"], 0)
+            complete = 0 < current <= g["target"] if g["metric"] == "rank" else current >= g["target"]
+            goals.append({**g, "current": current, "complete": complete})
         showcase = [k for k in pref.showcase if self.owned(k)]
         favorites = [k for k in pref.favorites if k in CATALOGUE and not self.hidden(CATALOGUE[k])]
         empty = dict(contracts=0, xp=0, cards=0)
         periods = {k: {"current": empty, "previous": empty} for k in ("week", "month", "year")}
         calendar = self.data.get("calendar", [])
         if calendar:
-            from .journey_facts import periods_from_calendar
             periods = periods_from_calendar(calendar)
             start = (utcnow().date() - timedelta(days=364)).isoformat()
             calendar = [d for d in calendar if d["date"] >= start]
@@ -299,7 +330,7 @@ class Journey:
             periods = self.data.get("periods", periods)
         return {
             "heroes": self.data.get("heroes", []), "calendar": calendar,
-            "periods": periods, "records": self.data.get("records", []),
+            "periods": periods, "records": records,
             "record_history": self.state.record_history if self.state else [],
             "levels": self.data.get("levels", []), "pending": self.data.get("pending", False),
             "progression": progression_from_xp(self.user.xp),
@@ -309,7 +340,7 @@ class Journey:
             "latest": latest, "rarest": self.render(CATALOGUE[rarest]) if rarest else None,
             "track": [self.render(i) for i in sorted(BY_METRIC["level"], key=lambda i: i.target)
                       if not self.hidden(i) and (self.available(i) or i.id in self.dates)],
-            "goals": goals, "completed_goals": sum(g["current"] >= g["target"] for g in goals),
+            "goals": goals, "completed_goals": sum(g["complete"] for g in goals),
             "metrics": {k: self.values.get(k, 0) for k in LIMITS},
             "showcase": showcase, "showcase_items": [self.render(CATALOGUE[k]) for k in showcase],
             "favorites": favorites, "favorite_items": [self.render(CATALOGUE[k]) for k in favorites],

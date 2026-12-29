@@ -8,13 +8,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, select
 
 from app.db import SessionLocal, engine
-from app.journey_models import JourneyAward, JourneyPolicy, JourneyQueue, JourneyState
+from app.journey_models import JourneyAward, JourneyPolicy, JourneyQueue, JourneyRank, JourneyState
 from app.main import app, _require_owner
 from app.models import AuditLog, PublicProfile, User, utcnow
 from app.services.auth import COOKIE_NAME, create_session
 from app.services.journey_catalog import DEFINITIONS
 from app.services.journey_engine import process_next
-from app.services.journey_view import CATALOGUE, LEGACY
+from app.services.journey_view import CATALOGUE, LEGACY, PERMANENT, Journey
+from test_journey_engine import factory  # noqa: F401
 
 
 @pytest.fixture
@@ -168,6 +169,84 @@ def test_owner_policy_audits_changes_and_refuses_stale_updates(player):
             policy = db.get(JourneyPolicy, key)
             if policy:
                 db.delete(policy)
+
+
+def test_goal_and_catalogue_share_the_available_permanent_count(player):
+    client, headers, user = player
+    trial = "hero.65.damage.180000"
+    chapter = "hero.65.chapter.4"
+    with SessionLocal.begin() as db:
+        db.add(JourneyState(user_id=user.id, values={"slots": 220, "hero.65.chapter": 3},
+                            summary={"heroes": [{"hero_id": 65, "available_card_ranks": 1,
+                                                "any_card_available": True, "points": 5}],
+                                     "archive_limits": {"slots": 221, "sets": 1, "card_heroes": 25}}))
+        db.add(JourneyPolicy(achievement_id=trial, enabled=False))
+    try:
+        unavailable = {trial, chapter, "hero.65.ranks.5", "hero.65.ranks.9", "slots.377", "slots.396",
+                       "sets.5", "sets.10", "sets.20", "card_heroes.44"}
+        overview = client.get("/api/journey").json()
+        assert overview["total"] == len(PERMANENT - unavailable)
+        assert not unavailable.intersection(i["id"] for i in overview["nearest"])
+        rows = client.get("/api/journey/achievements?status=unavailable&limit=60").json()
+        assert unavailable == {r["id"] for r in rows["items"] if r["id"] in PERMANENT}
+        for extra, code in ((1, 422), (0, 200)):
+            goal = {"metric": "achievements", "target": overview["total"] + extra}
+            assert client.patch("/api/journey", headers=headers, json={"goals": [goal]}).status_code == code
+        with SessionLocal.begin() as db:
+            db.add(JourneyAward(user_id=user.id, achievement_id=trial, earned_at=utcnow()))
+        assert client.get("/api/journey").json()["total"] == overview["total"] + 1
+    finally:
+        with SessionLocal.begin() as db:
+            db.delete(db.get(JourneyPolicy, trial))
+
+
+def test_private_rank_goal_needs_an_observation_and_smaller_places_are_better(player):
+    client, headers, user = player
+    url = "/api/journey"
+    def pin(target):
+        return client.patch(url, headers=headers, json={"goals": [{"metric": "rank", "target": target}]})
+    assert pin(101).status_code == 422
+    assert pin(10).json()["completed_goals"] == 0
+    at = utcnow()
+    with SessionLocal.begin() as db:
+        db.add(JourneyRank(user_id=user.id, rank=10, observed_at=at))
+    for target, complete in ((9, False), (10, True), (11, True)):
+        summary = pin(target).json()
+        assert summary["goals"] == [{"metric": "rank", "current": 10, "target": target, "complete": complete}]
+        assert summary["completed_goals"] == int(complete)
+        rank = next(r for r in summary["records"] if r["id"] == "rank")
+        assert rank["value"] == 10 and rank["at"] == at.isoformat()
+
+
+def test_rarity_requires_a_sufficient_cohort_and_no_recent_pause(factory):
+    key = "completed.25"
+    with factory.begin() as db:
+        players = [User(steam_id64=76561198000000000 + i) for i in range(100)]
+        db.add_all(players)
+        db.flush()
+        db.add_all(JourneyState(user_id=p.id, values={"completed": 25 if n < 5 else 1})
+                   for n, p in enumerate(players))
+        db.add_all(JourneyAward(user_id=p.id, achievement_id=key, earned_at=utcnow()) for p in players[:5])
+        db.flush()
+
+        def rate():
+            page = Journey(db, players[0]).page(category="contracts", q="Trusted Agent", hero_id=None,
+                                               rarity="", status="", sort="series", page=1, limit=24)
+            return next(i["percent"] for i in page["items"] if i["id"] == key)
+
+        assert rate() == 5
+        pending = JourneyQueue(user_id=players[-1].id)
+        db.add(pending)
+        db.flush()
+        assert rate() is None
+        db.delete(pending)
+        policy = JourneyPolicy(achievement_id=key, enabled=True)
+        db.add(policy)
+        db.flush()
+        assert rate() is None
+        policy.updated_at = utcnow() - timedelta(days=31)
+        db.flush()
+        assert rate() == 5
 
 
 def test_sample_size_below_threshold_uses_design_rarity(player):

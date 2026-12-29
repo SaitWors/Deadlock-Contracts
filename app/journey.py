@@ -74,7 +74,7 @@ def update(changes: Preferences, user: User = Depends(require_user), db: Session
     if not fields:
         raise HTTPException(422, "Нет изменений / No changes")
     if len({g.metric for g in changes.goals}) != len(changes.goals) or any(
-        g.target > LIMITS.get(g.metric, 0) for g in changes.goals
+        g.target > (journey.total if g.metric == "achievements" else LIMITS.get(g.metric, 0)) for g in changes.goals
     ):
         raise HTTPException(422, "Проверьте метрики и цели / Check goal metrics and targets")
     for keys in (changes.showcase, changes.favorites):

@@ -22,7 +22,7 @@ export type Item = {
   percent: number | null
 }
 export type Page = { items: Item[]; total: number; page: number; limit: number }
-export type Goal = { metric: string; target: number; current: number }
+export type Goal = { metric: string; target: number; current: number; complete: boolean }
 export type Hero = {
   hero_id: number
   name: Text
@@ -41,7 +41,7 @@ export type Hero = {
 }
 export type Stat = { contracts: number; xp: number; cards: number }
 export type Span = "week" | "month" | "year"
-export type Best = { id: string; title: Text; value: number; at: string }
+export type Best = { id: string; title: Text; value: number; caption?: Text; at: string }
 export type Wardrobe = "title" | "frame" | "background"
 export type Settings = {
   favorites: string[]
@@ -51,7 +51,7 @@ export type Settings = {
   background_id: string | null
   publish: boolean
 }
-export type Changes = Partial<Settings & { goals: Omit<Goal, "current">[] }>
+export type Changes = Partial<Settings & { goals: Pick<Goal, "metric" | "target">[] }>
 export type Summary = Settings & {
   status: "ready" | "pending" | "unavailable" | "untracked"
   updated_at: string | null

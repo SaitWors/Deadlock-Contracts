@@ -57,6 +57,8 @@ RECORDS = {
     "best_object_damage": ("Урон объектам за матч", "Objective damage in a match"),
     "best_healing": ("Лечение вне уличных драк", "Healing outside Street Brawl"),
     "best_worth": ("Итоговая стоимость", "Final net worth"),
+    "best_mastery": ("Очки мастерства", "Mastery points"),
+    "best_rank": ("Самая редкая карточка", "Rarest card"),
 }
 
 
@@ -98,6 +100,7 @@ class Facts:
     dates: dict[str, datetime] = field(default_factory=dict)
     summary: dict = field(default_factory=dict)
     _best_at: dict[str, datetime] = field(default_factory=dict)
+    _best_labels: dict[str, dict[str, str]] = field(default_factory=dict)
     _days: dict[date, dict] = field(default_factory=lambda: defaultdict(_totals))
     _buckets: Counter = field(default_factory=Counter)
 
@@ -341,6 +344,9 @@ def _cases(db: Session, user_id: str, games: dict, now: datetime, f: Facts, hero
             f.peak("contract_heroes", len(hero_set), at)
             f.add(prefix + "contracts", at)
             hero["points"] += points
+            if hero["points"] > f.values.get("best_mastery", 0):
+                f.peak("best_mastery", hero["points"], at)
+                f._best_labels["best_mastery"] = hero["name"]
             f.peak(prefix + "level", bisect_right(MASTERY, hero["points"]), at)
             hero["history"].append({"at": at.isoformat(), "title": option.rendered_title,
                                     "mode": game.game_match_mode})
@@ -351,17 +357,20 @@ def _archive(db: Session, user_id: str, now: datetime, f: Facts, heroes: dict):
     # V1 freezes nine *rank slots* per hero. A second illustration of the
     # same rank counts as a new card but never expands an existing set.
     offers = defaultdict(dict)
-    for slug, rank, title in db.execute(select(
-        ArchiveCard.hero, ArchiveCard.rank, func.min(ArchiveCard.title),
+    supply = Counter()
+    for slug, rank, title, count in db.execute(select(
+        ArchiveCard.hero, ArchiveCard.rank, func.min(ArchiveCard.title), func.count(),
     ).where(
         ArchiveCard.status == "PUBLISHED", ArchiveCard.season.is_(None),
         ArchiveCard.rank.in_(RANKS_V1), ArchiveCard.image_digest.is_not(None),
     ).group_by(ArchiveCard.hero, ArchiveCard.rank)):
         offers[HERO_BY_KEY.get(slug)][rank] = title
+        supply[rank] += count
 
     items = db.execute(select(
         ArchiveItem.card_id, ArchiveItem.operation_id, ArchiveItem.created_at,
         ArchiveCard.hero, ArchiveCard.rank, ArchiveCard.season, ArchiveOperation.kind,
+        ArchiveCard.status, ArchiveCard.title, ArchiveCard.image_digest.is_not(None).label("has_image"),
     ).join(ArchiveOperation, ArchiveOperation.id == ArchiveItem.operation_id)
         .join(ArchiveCard, ArchiveCard.id == ArchiveItem.card_id)
         .where(
@@ -383,10 +392,18 @@ def _archive(db: Session, user_id: str, now: datetime, f: Facts, heroes: dict):
             f.add("duplicates", at)
             continue
         cards.add(item.card_id)
+        # Owned seasonal or retired editions count once, even though no longer
+        # offered in the permanent pool above.
+        if item.season is not None or item.status != "PUBLISHED" or not item.has_image:
+            supply[item.rank] += 1
         f.add("cards", at)
         f.activity(at, "cards")
         ranks.add(item.rank)
         f.peak("ranks", len(ranks), at)
+        grade = RANKS_V1.index(item.rank) + 1
+        if grade > f.values.get("best_rank", 0):
+            f.peak("best_rank", grade, at)
+            f._best_labels["best_rank"] = dict.fromkeys(("ru", "en"), item.title)
         if item.rank in ("S", "SS", "SSS"):
             f.add("rank." + item.rank, at)
             f.add("high_cards", at)
@@ -413,6 +430,16 @@ def _archive(db: Session, user_id: str, now: datetime, f: Facts, heroes: dict):
                     available_card_ranks=len(owned.union(available)),
                     any_card_available=bool(available or f.values.get(f"hero.{hero_id}.cards")))
 
+    roster = [h for key, h in heroes.items() if key in ROSTER_V1]
+    f.summary["archive_limits"] = {
+        "cards": sum(supply.values()), "ranks": len(supply),
+        **{f"rank.{rank}": supply[rank] for rank in ("S", "SS", "SSS")},
+        "high_cards": sum(supply[rank] for rank in ("S", "SS", "SSS")),
+        "sets": sum(h["available_card_ranks"] == len(RANKS_V1) for h in heroes.values()),
+        "slots": sum(h["available_card_ranks"] for h in roster),
+        "card_heroes": sum(h["any_card_available"] for h in roster),
+    }
+
     published = db.scalars(select(ArchiveCard.published_at).where(
         ArchiveCard.creator_id == user_id, ArchiveCard.reviewed_by != user_id,
         ArchiveCard.published_at <= now, ArchiveCard.status.in_(("PUBLISHED", "ARCHIVED")),
@@ -421,7 +448,11 @@ def _archive(db: Session, user_id: str, now: datetime, f: Facts, heroes: dict):
         f.add("published", _utc(at))
 
 
-def _mastery(heroes: dict, f: Facts):
+def chapter_trials(hero_id: int) -> tuple[str, ...]:
+    return tuple(f"hero.{hero_id}.{key}.{target}" for key, target, *_ in THEMES.get(hero_id, ())[:-1])
+
+
+def _mastery(heroes: dict, f: Facts, blocked_trials: set[str] | frozenset[str]):
     mastered = []
     for hero_id, hero in heroes.items():
         prefix = f"hero.{hero_id}."
@@ -437,15 +468,16 @@ def _mastery(heroes: dict, f: Facts):
         if level == len(MASTERY) and hero_id in ROSTER_V1:
             mastered.append(f.dates[prefix + f"level.{level}"])
         if hero_id in THEMES and (hero["contracts"] or hero["matches"]):
-            trial_dates = [f.dates.get(prefix + f"{key}.{target}") for key, target, *_ in THEMES[hero_id][:-1]]
-            for at in sorted(d for d in trial_dates if d):
+            trial_dates = (f.dates[k] for k in chapter_trials(hero_id) if k in f.dates and k not in blocked_trials)
+            for at in sorted(trial_dates):
                 f.add(prefix + "chapter", at)
     for at in sorted(mastered):
         f.add("mastered", at)
     f.summary["heroes"] = sorted(heroes.values(), key=lambda h: (-h["points"], -h["matches"], -h["cards"], h["hero_id"]))
 
 
-def build_facts(db: Session, user_id: str, *, now: datetime | None = None) -> Facts:
+def build_facts(db: Session, user_id: str, *, now: datetime | None = None,
+                blocked_trials: set[str] | frozenset[str] = frozenset()) -> Facts:
     now = _utc(now or utcnow())
     user = db.get(User, user_id)
     if user is None:
@@ -459,13 +491,19 @@ def build_facts(db: Session, user_id: str, *, now: datetime | None = None) -> Fa
     games = _verified_games(db, user, now, f)
     _cases(db, user_id, games, now, f, heroes)
     _archive(db, user_id, now, f, heroes)
-    _mastery(heroes, f)
+    _mastery(heroes, f, blocked_trials)
     f.values.setdefault("level", 1)
     calendar = [{"date": d.isoformat(), **f._days[d]} for d in sorted(f._days) if d.year >= now.year - 1]
     records = [
         {"id": key, "title": {"ru": ru, "en": en}, "value": f.values[key], "at": f._best_at[key].isoformat()}
         for key, (ru, en) in RECORDS.items() if key in f._best_at
     ]
+    for record in records:
+        label = f._best_labels.get(record["id"])
+        if label:
+            record["title"] = {lang: f"{title} · {label[lang]}" for lang, title in record["title"].items()}
+        if record["id"] == "best_rank":
+            record["caption"] = dict.fromkeys(("ru", "en"), RANKS_V1[record["value"] - 1])
     f.summary.update(
         calendar=calendar, periods=periods_from_calendar(calendar, now),
         progression=progression_from_xp(user.xp), verified_matches=len(games), records=records,

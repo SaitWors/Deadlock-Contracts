@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, false
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -18,6 +18,16 @@ class JourneyState(Base):
     summary: Mapped[dict] = mapped_column(JSON, default=dict)
     record_history: Mapped[list[dict]] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class JourneyRank(Base):
+    """Private best observed all-time rank, with its first observation time."""
+    __tablename__ = "journey_ranks"
+    __table_args__ = (CheckConstraint("rank BETWEEN 1 AND 100", name="ck_journey_rank_top_100"),)
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    rank: Mapped[int] = mapped_column(Integer)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class JourneyAward(Base):

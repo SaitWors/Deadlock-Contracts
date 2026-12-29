@@ -159,6 +159,8 @@ def test_boundaries_same_match_replay_and_corrected_ledger(data):
     assert a.dates["xp.1000"] == a.dates["triple.1"] == opt.settled_at
     assert a.summary["levels"][0]["level"] == a.values["level"]
     assert a.summary["heroes"][0]["points"] == 12
+    record = next(r for r in a.summary["records"] if r["id"] == "best_mastery")
+    assert record["value"] == 12 and HERO_NAMES[65]["en"] in record["title"]["en"]
     assert a.summary["heroes"][0]["level"] == 3
     assert len(a.summary["heroes"][0]["history"]) == 3
     assert "first_blood.1" not in a.dates
@@ -232,6 +234,14 @@ def test_card_provenance_v1_slots_rarity_duplicates_and_catalog_expansion(data):
     assert g.dates["cards.10"] == NOW and g.dates["hero.6.ranks.9"] == NOW - DAY
     assert g.dates["day_cards.3"] == NOW - DAY
     assert g.values["rank.SSS"] == 2 and g.values["slots"] == 9
+    rarest = next(r for r in g.summary["records"] if r["id"] == "best_rank")
+    assert rarest["caption"]["en"] == "SSS" and rarest["at"] == (NOW - DAY).isoformat()
+    limits = g.summary["archive_limits"]
+    assert limits["sets"] == limits["card_heroes"] == 1
+    assert limits["slots"] == limits["ranks"] == 9
+    card.status = "ARCHIVED"
+    db.flush()
+    assert build_facts(db, user.id, now=NOW).summary["archive_limits"] == limits
 
 
 def test_multi_stage_mastery_is_bounded_and_only_trusted_failures_break_streaks(data):

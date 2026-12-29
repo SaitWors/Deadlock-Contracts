@@ -28,6 +28,11 @@ def upgrade():
     )
     op.create_index("ix_journey_states_updated_at", "journey_states", ["updated_at"])
     op.create_table(
+        "journey_ranks", _user(),
+        sa.Column("rank", sa.Integer(), nullable=False), _timestamp("observed_at"),
+        sa.CheckConstraint("rank BETWEEN 1 AND 100", name="ck_journey_rank_top_100"),
+    )
+    op.create_table(
         "journey_awards", _user(),
         sa.Column("achievement_id", sa.String(128), primary_key=True),
         sa.Column("version", sa.Integer(), nullable=False),
@@ -76,9 +81,10 @@ def downgrade():
     # earned awards are not. Roll back application code without dropping them.
     if op.get_context().as_sql:
         raise RuntimeError("An online data preservation check is required")
-    for name in ("journey_preferences", "journey_policies", "journey_awards", "journey_award_events", "journey_states"):
+    for name in ("journey_preferences", "journey_policies", "journey_awards", "journey_award_events",
+                 "journey_ranks", "journey_states"):
         if op.get_bind().scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {name})")):
             raise RuntimeError(f"Cannot discard {name}. Roll back application code and keep the schema")
     for name in ("journey_queue", "journey_policies", "journey_preferences", "journey_award_events",
-                 "journey_awards", "journey_states"):
+                 "journey_awards", "journey_ranks", "journey_states"):
         op.drop_table(name)

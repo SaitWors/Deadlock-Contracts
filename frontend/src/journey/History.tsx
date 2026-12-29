@@ -240,7 +240,7 @@ function RecordList({ records }: { records: Best[] }) {
     records.map((item, index) => (
       <div key={item.id + index} className="journey-row">
         <span>{item.title[lang]}</span>
-        <b>{item.value.toLocaleString(locale)}</b>
+        <b>{item.caption?.[lang] ?? item.value.toLocaleString(locale)}</b>
         <DateLabel at={item.at} />
       </div>
     ))
@@ -270,7 +270,8 @@ export function NewRecord({ accountId }: { accountId: string }) {
   }, [accountId, newest, data.status])
   return record ? (
     <p className="journey-notice" role="status">
-      {ru ? "Новый рекорд" : "New personal best"} · {record.title[lang]} · {record.value}
+      {ru ? "Новый рекорд" : "New personal best"} · {record.title[lang]} ·{" "}
+      {record.caption?.[lang] ?? record.value}
     </p>
   ) : null
 }

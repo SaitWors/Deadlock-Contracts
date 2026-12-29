@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client"
 import { LanguageProvider } from "../src/i18n"
 import Leaderboard from "../src/community/Leaderboard"
 import Achievements from "../src/community/Achievements"
+import Journey from "../src/journey/Journey"
 import ProfileStudio from "../src/ProfileStudio"
 import Bureaus from "../src/community/Bureaus"
 import Operations from "../src/community/Operations"
@@ -14,6 +15,7 @@ export function mount(element: HTMLElement, page: string, props: Record<string, 
   const Component = {
     leaderboard: Leaderboard,
     achievements: Achievements,
+    journey: Journey,
     profile: ProfileStudio,
     bureaus: Bureaus,
     operations: Operations,

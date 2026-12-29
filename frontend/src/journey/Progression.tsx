@@ -270,6 +270,7 @@ export function Goals({ preview = false }: { preview?: boolean }) {
     packs: ru ? "Открытые паки" : "Packs opened",
     days: ru ? "Активные дни" : "Active days",
     achievements: ru ? "Достижения" : "Achievements",
+    rank: ru ? "Место в топ-100 или выше" : "Top 100 position or better",
   }
   for (const hero of heroes) {
     labels["hero." + hero.hero_id + ".contracts"] =
@@ -277,7 +278,12 @@ export function Goals({ preview = false }: { preview?: boolean }) {
     labels["hero." + hero.hero_id + ".level"] =
       hero.name[lang] + (ru ? " · Мастерство" : " · Mastery")
   }
-  const maxima: Record<string, number> = { level: 500, cards: 10000, achievements: data.total }
+  const maxima: Record<string, number> = {
+    level: 500,
+    cards: 10000,
+    achievements: data.total,
+    rank: 100,
+  }
   const max = metric.endsWith(".level") ? 10 : (maxima[metric] ?? 1000000)
   const duplicate = goals.some((g, i) => g.metric === metric && i !== editing)
   const clear = () => {
@@ -305,21 +311,29 @@ export function Goals({ preview = false }: { preview?: boolean }) {
             : "Set an absolute target. Taking a break won’t reset your progress. Setting goals grants no XP."}
         </p>
       )}
+      {!preview && (metric === "rank" || goals.some((g) => g.metric === "rank")) && (
+        <p className="journey-note">
+          {ru
+            ? "Лучшее место в общем рейтинге по часовым снимкам с запуска обновления. Нужны открытый профиль и статистика."
+            : "Best all-time rank in hourly snapshots since launch. Requires a public profile and public stats."}
+        </p>
+      )}
       {goals.map((goal, index) => (
         <div key={goal.metric} className="journey-goal">
           <div className="journey-pair">
             <strong>
-              {goal.current >= goal.target && <Icon name="circle-check" size={16} />}{" "}
+              {goal.complete && <Icon name="circle-check" size={16} />}{" "}
               {labels[goal.metric] ?? goal.metric}
             </strong>
             <span>
-              {goal.current.toLocaleString(locale)} / {goal.target.toLocaleString(locale)}
+              {goal.metric === "rank" && !goal.current ? "—" : goal.current.toLocaleString(locale)}{" "}
+              / {goal.target.toLocaleString(locale)}
             </span>
           </div>
           <Meter
             label={labels[goal.metric] ?? goal.metric}
-            value={goal.current}
-            max={goal.target}
+            value={goal.metric === "rank" ? (goal.current ? 101 - goal.current : 0) : goal.current}
+            max={goal.metric === "rank" ? 101 - goal.target : goal.target}
           />
           {!preview && (
             <div className="journey-actions">
