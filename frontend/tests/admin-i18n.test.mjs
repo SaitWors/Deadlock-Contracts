@@ -42,6 +42,32 @@ before(async () => {
 after(() => {
   for (const dom of environments) dom.window.close()
 })
+
+test("the production admin catalog keeps its translations in a compact, hashed asset", async () => {
+  const result = await build({
+    logLevel: "silent",
+    publicDir: false,
+    build: {
+      write: false,
+      rolldownOptions: { input: "src/admin/admin-copy.ts", preserveEntrySignatures: "strict" },
+    },
+  })
+  const assets = result.output
+  const files = assets.filter(
+    (item) =>
+      item.type === "asset" &&
+      item.fileName.endsWith(".json") &&
+      item.fileName.includes("admin-copy"),
+  )
+  assert.equal(files.length, 1)
+  const [file] = files
+  assert.match(file.fileName, /^assets\/admin-copy-[\w-]+\.json$/)
+  assert.equal(Buffer.from(file.source).toString("utf8"), JSON.stringify(catalog))
+  assert.ok(
+    assets.some((item) => item.type === "chunk" && item.code.includes("/static/" + file.fileName)),
+  )
+})
+
 function runtime(fetch, pathname = "/admin", loadCatalog = () => response(catalog)) {
   const dom = new JSDOM('<main id="mount"></main>', {
     url: `https://qa.invalid${pathname}`,
@@ -854,6 +880,7 @@ test("Steam Community uses its own freshness, countdown and translated status in
 
   const panels = [...doc.querySelectorAll(".dc-relay-community")]
   assert.equal(panels.length, snapshots.length)
+  assert.equal(doc.querySelector(".dc-relay-community details"), null)
   assert.deepEqual(
     panels.map((panel) => panel.querySelector("[data-tone]").dataset.tone),
     ["warn", "ok", "muted", "error", "muted", "muted", "warn", "warn", "warn"],
@@ -881,6 +908,122 @@ test("Steam Community uses its own freshness, countdown and translated status in
   await api.act(async () => clock.forEach((tick) => tick()))
   assert.match(panels[1].textContent, /Stale data/)
   assert.match(panels[0].textContent, /Session expired by cookie expiry/)
+  await api.act(async () => root.unmount())
+})
+
+test("Relay operators open a local one-shot form only after confirming the SSH tunnel", async () => {
+  const manual = {
+    ...relayNode,
+    id: "untrusted-node; echo malicious",
+    steam_community: { status: "expired", renewal_mode: "manual", relationship_check: "unchecked" },
+  }
+  const nodes = [
+    manual,
+    { ...manual, id: "paused", enabled: false },
+    { ...manual, id: "disabled", status: "disabled" },
+    {
+      ...manual,
+      id: "automatic",
+      steam_community: { ...manual.steam_community, renewal_mode: "automatic" },
+    },
+    relayNode,
+  ]
+  const calls = []
+  const { w, doc, api } = runtime(async (url) => {
+    calls.push(url)
+    if (url === relayEndpoint) return response({ ...relayOverview, nodes })
+    assert.equal(url, `${relayEndpoint}/effectiveness`)
+    return response(emptyEffectiveness)
+  })
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "relayAdmin", {
+      csrf: "csrf",
+      canManage: true,
+      onAuthExpired: assert.fail,
+    })
+  })
+
+  const panels = doc.querySelectorAll(".dc-relay-community details")
+  assert.equal(panels.length, 1)
+  const panel = panels[0]
+  const toggle = () =>
+    api.act(async () => {
+      const changed = new Promise((resolve) =>
+        panel.addEventListener("toggle", resolve, { once: true }),
+      )
+      panel.querySelector("summary").click()
+      await changed
+    })
+  assert.match(panel.textContent, /Обновить cookie Steam/)
+  assert.equal(panel.querySelector("code"), null)
+  await toggle()
+
+  const host = field(panel, "SSH-адрес")
+  assert.equal(host.value, "mcg-server")
+  const command = () => panel.querySelector("code")?.textContent
+  const first = command()
+  assert.match(
+    first,
+    /^ssh -t -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127\.0\.0\.1:17461:\/tmp\/contract-relay-portal-([a-f0-9]{32})\/session\.sock mcg-server "python3 -I -B ~\/\.local\/share\/contract-relay\/portal\.py \1"$/,
+  )
+  assert.equal(panel.querySelector("a"), null)
+  for (const invalid of [
+    "",
+    "-v",
+    "user@-host",
+    "user@two@hosts",
+    "a;echo",
+    'a "b"',
+    "a|b",
+    "$(id)",
+    "a`id`",
+    "a&b",
+    "a".repeat(254),
+  ]) {
+    await api.act(async () => input(w, host, invalid))
+    assert.equal(command(), undefined)
+    assert.equal(panel.querySelector("button, a"), null)
+    assert.ok(panel.querySelector('[role="alert"]'))
+  }
+  await api.act(async () => input(w, host, "operator@relay.example"))
+  assert.equal(command(), first.replace("mcg-server", "operator@relay.example"))
+  let copied
+  w.navigator.clipboard = {
+    writeText: async (value) => {
+      copied = value
+    },
+  }
+  await api.act(async () => button(panel, "Скопировать команду").click())
+  assert.equal(copied, command())
+  await api.act(async () => field(panel, "READY").click())
+  const link = panel.querySelector("a")
+  assert.equal(link.href, "http://127.0.0.1:17461/")
+  assert.equal(link.target, "_blank")
+  assert.ok(link.relList.contains("noopener") && link.relList.contains("noreferrer"))
+  assert.equal(panel.querySelector('input[type="password"], form'), null)
+  assert.match(panel.textContent, /6 цифр.*steamLoginSecure.*YES/)
+  await api.act(async () => doc.getElementById("switch-language").click())
+  assert.equal(panel.querySelector("a").href, "http://127.0.0.1:17461/en")
+  assert.match(panel.textContent, /Open local form.*YES/)
+  const paste = new w.Event("paste", { bubbles: true, cancelable: true })
+  Object.defineProperty(paste, "clipboardData", {
+    value: { getData: () => "steamLoginSecure=never-display-this" },
+  })
+  await api.act(async () => host.dispatchEvent(paste))
+  assert.ok(paste.defaultPrevented)
+  assert.equal(host.value, "")
+  assert.equal(panel.querySelector("code, a"), null)
+  assert.doesNotMatch(panel.innerHTML, /never-display-this/)
+  await api.act(async () => input(w, host, "other"))
+  assert.equal(panel.querySelector("a"), null)
+  await toggle()
+  assert.equal(command(), undefined)
+  await toggle()
+  assert.notEqual(command(), first)
+  assert.equal(field(panel, "SSH").value, "mcg-server")
+  assert.equal(panel.querySelector("a"), null)
+  assert.deepEqual(calls.sort(), [relayEndpoint, `${relayEndpoint}/effectiveness`])
   await api.act(async () => root.unmount())
 })
 

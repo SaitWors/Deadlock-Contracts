@@ -64,10 +64,12 @@ export default function RelayCommunity({
   session,
   disabled,
   date,
+  children,
 }: {
   session?: CommunitySession | null
   disabled: boolean
   date: (value?: string | null) => ReactNode
+  children?: ReactNode
 }) {
   const { copy } = useAdminCopy()
   const [now, setNow] = useState(Date.now)
@@ -148,6 +150,7 @@ export default function RelayCommunity({
         ))}
       </dl>
       {action && <p>{copy("Manual authorization on MCG is required.")}</p>}
+      {!disabled && children}
     </section>
   )
 }
