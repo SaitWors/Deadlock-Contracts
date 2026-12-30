@@ -9,6 +9,7 @@ import "./contract-relay-admin.css"
 const endpoint = "/api/admin/contract-relay"
 const isAdminAccessDenied = (status: number | null) => status === 401 || status === 403
 const RelayCommunity = lazy(() => import("./RelayCommunity"))
+const RelayPortal = lazy(() => import("./RelayPortal"))
 const RelayScheduler = lazy(() => import("./RelayScheduler"))
 
 type NodeAction = "enable" | "disable" | "revoke"
@@ -125,6 +126,7 @@ function NodePanel({
   onAction: (node: RelayNode, action: NodeAction) => Promise<void>
 }) {
   const unknown = copy("Неизвестно", "Unknown")
+  const [portalOpen, setPortalOpen] = useState(false)
   const date = (value?: string | null) => (
     <ObservationTime value={value} language={language} unknown={unknown} />
   )
@@ -265,7 +267,18 @@ function NodePanel({
           session={node.steam_community}
           disabled={node.status === "disabled"}
           date={date}
-        />
+        >
+          {canManage && node.enabled && node.steam_community?.renewal_mode === "manual" && (
+            <details onToggle={(event) => setPortalOpen(event.currentTarget.open)}>
+              <summary>{copy("Обновить cookie Steam", "Update Steam cookie")}</summary>
+              {portalOpen && (
+                <Suspense fallback={<p role="status">{copy("Загрузка…", "Loading…")}</p>}>
+                  <RelayPortal />
+                </Suspense>
+              )}
+            </details>
+          )}
+        </RelayCommunity>
       </Suspense>
       {ingest?.scheduler && (
         <Suspense>

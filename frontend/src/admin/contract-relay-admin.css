@@ -124,3 +124,43 @@
 .dc-relay-community [data-tone="muted"] {
   color: var(--ns-muted);
 }
+
+.dc-relay-portal {
+  padding-inline-start: 1.35rem;
+  overflow-wrap: anywhere;
+}
+
+.dc-relay-portal li + li {
+  margin-top: 1rem;
+}
+
+.dc-relay-portal label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.dc-relay-portal code {
+  display: block;
+  margin-block: 0.65rem;
+  padding: 0.75rem;
+  background: var(--ns-deep);
+  color: var(--ns-text);
+  user-select: all;
+}
+
+.dc-relay-portal [role="status"] {
+  margin-inline-start: 0.5rem;
+}
+
+.dc-relay-portal a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.dc-relay-portal label:has(input[type="checkbox"]) {
+  min-height: 44px;
+  flex-wrap: nowrap;
+}

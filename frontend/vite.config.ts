@@ -11,6 +11,24 @@ export default defineConfig({
     react(),
     tailwindcss(),
     {
+      name: "compact-admin-copy",
+      apply: "build",
+      enforce: "pre",
+      load(id) {
+        if (!id.endsWith("/src/admin/admin-copy.json?url&no-inline")) return
+        const file = id.split("?")[0]
+        this.addWatchFile(file)
+        // Emit compact bytes before Vite hashes the separately fetched translation catalog.
+        const ref = this.emitFile({
+          type: "asset",
+          name: path.basename(file),
+          originalFileName: "src/admin/admin-copy.json",
+          source: JSON.stringify(JSON.parse(readFileSync(file, "utf8"))),
+        })
+        return `export default import.meta.ROLLUP_FILE_URL_${ref}`
+      },
+    },
+    {
       name: "public-content-dev",
       apply: "serve",
       transformIndexHtml(html, context) {
