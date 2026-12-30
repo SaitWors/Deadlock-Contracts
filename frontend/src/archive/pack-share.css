@@ -1,0 +1,40 @@
+.ritual-share dialog {
+  width: min(840px, 94vw);
+  max-height: 92dvh;
+  margin: auto;
+  padding: clamp(12px, 2vw, 22px);
+  border: 1px solid #af955d;
+  background: #102828;
+  color: #fff1ce;
+}
+
+.ritual-share dialog::backdrop {
+  background: #080f11de;
+}
+
+.ritual-share dialog canvas:not([hidden]) {
+  display: block;
+  max-width: 100%;
+  max-height: 66dvh;
+  margin: 0 auto 1rem;
+}
+
+.ritual-share dialog :is(p, pre) {
+  text-align: center;
+  font: 500 0.94rem/1.5 var(--font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  margin: 0 0 1rem;
+}
+
+.ritual-share dialog p:empty {
+  display: none;
+}
+
+.ritual-share dialog > div {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}

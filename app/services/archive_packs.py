@@ -252,11 +252,22 @@ def finish(db, operation, *, delta=0, items=None, extra=None, allow_debt=False):
         db.add(ArchiveLedger(user_id=operation.user_id, source="operation:" + operation.id, reason=operation.kind,
                              delta=delta, scope=operation.scope))
     net = current + delta
+    if items and extra and "pack" in extra:
+        extra = {**extra, "collection": collection_snapshot(db, operation, items)}
     operation.result = {"id": operation.id, "kind": operation.kind, "scope": operation.scope, "delta": delta,
                         "balance_after": max(0, net), "net_balance": net, "available_balance": max(0, net), "debt": max(0, -net),
                         "items": items or [], "created_at": aware(operation.created_at).isoformat(), **(extra or {})}
     db.commit()
     return operation.result
+
+
+def collection_snapshot(db, operation, items):
+    """Freeze progress in the same transaction as the grant, never on a receipt replay."""
+    # issue() already flushed every copy and marks only the first new copy per design.
+    after = db.scalar(select(func.count(func.distinct(ArchiveItem.card_id))).where(
+        ArchiveItem.user_id == operation.user_id, ArchiveItem.scope == operation.scope, ArchiveItem.state == "OWNED",
+    ))
+    return {"before": after - sum(not item["duplicate"] for item in items), "after": after}
 
 
 def owns_card(db, user_id, card_id, scope="REAL"):
@@ -648,14 +659,14 @@ def _daily_pool(db, *, lock=False, claimed=None):
 
 
 def daily_status(db, user_id, scope="REAL", *, compact=False):
-    _, key, reset = _daily_window(scope)
+    day, key, reset = _daily_window(scope)
     claimed = _daily_operation(db, user_id, key)
     pool = _daily_pool(db, claimed=claimed)
     pack = None
     if pool:
         pack = {"title": pool[1].config["title"]} if compact else pack_payload(
             db, pool[0], version=pool[1], daily_cards=pool[2])
-    return {"available": claimed is None and pool is not None, "next_reset_at": reset,
+    return {"available": claimed is None and pool is not None, "next_reset_at": reset, "claim_day": day.isoformat(),
             "claimed_at": aware(claimed.created_at).isoformat() if claimed else None,
             "pack": pack, "operation_id": claimed.id if claimed else None}
 
@@ -718,7 +729,7 @@ def free_pack_items(db, operation, version, cards, *, protect):
     return [{**item, **draw} for item, (_, draw) in zip(items, draws)], {
         "id": version.pack_id, "title": config["title"], "revision": version.revision,
         "price": 0, "draws": config["draws"], "odds": odds,
-        **({"kind": WINTER_PACK_KIND} if config.get("kind") == WINTER_PACK_KIND else {}),
+        **({"kind": config["kind"]} if config.get("kind") else {}),
     }
 
 
@@ -752,7 +763,8 @@ def _daily_replay(db, claimed, request_key):
             return receipt_payload(alias)
         raise HTTPException(409, "Request key reused") from None
 
-def claim_daily_pack(db, user_id, request_key, scope="REAL"):
+
+def claim_daily_pack(db, user_id, request_key, scope="REAL", *, claim_day=None):
     # PostgreSQL serializes claims per recipient; the deployed unique benefit
     # constraint is the final fence, including engines without row locks.
     lock_user(db, user_id)
@@ -763,6 +775,10 @@ def claim_daily_pack(db, user_id, request_key, scope="REAL"):
         if prior.kind not in {"DAILY_PACK", "DAILY_PACK_REPLAY"} or prior.scope != scope:
             raise HTTPException(409, "Request key reused")
         return receipt_payload(prior)
+    # Only a committed attempt can be restored across midnight. An uncommitted
+    # attempt against yesterday's offer must not spend today's daily benefit.
+    if claim_day is not None and claim_day != day:
+        raise HTTPException(409, "Дневной выпуск сменился. Обновите конверт / Daily pack changed. Refresh first")
     claimed = _daily_operation(db, user_id, benefit_key)
     if claimed:
         return _daily_replay(db, claimed, request_key)

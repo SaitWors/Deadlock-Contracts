@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 270" stroke="#d4ae69" fill="none">
+<defs>
+ <path id="ray" d="M90 73V43m4 31 6-39m-14 39-6-39m18 40 14-50m-30 50L68 25"/>
+ <g id="side">
+  <path d="M5 36h12V23h10V12h11V5h104v7h11v11h10v13h12M5 6l12 17M6 6l21 6M6 6l21 17M175 6l-12 17m11-17-21 6m21-6-21 17M12 37v98m156-98v98"/>
+  <path d="M12 96l53-53 25-32 25 32 53 53M12 105l50-50 28-37 28 37 50 50"/>
+  <use href="#ray"/><circle cx="90" cy="27" r="4" fill="#e1c98b"/>
+ </g>
+ <g id="rays"><use href="#ray"/><use href="#ray" transform="rotate(22.5 90 135)"/><use href="#ray" transform="rotate(45 90 135)"/></g>
+</defs>
+<path d="M5 5h170v260H5z"/>
+<use href="#side"/><use href="#side" transform="rotate(180 90 135)"/>
+<g opacity=".44"><use href="#rays"/><use href="#rays" transform="rotate(180 90 135)"/><use href="#rays" transform="translate(180) scale(-1 1)"/><use href="#rays" transform="translate(0 270) scale(1 -1)"/></g>
+<circle cx="90" cy="135" r="63"/><circle cx="90" cy="135" r="58" stroke-width="4" stroke-dasharray="1 4"/>
+<circle cx="90" cy="135" r="52"/>
+<path d="M90 57l10 60 49 18-49 18-10 60-10-60-49-18 49-18z" fill="#cfa764"/>
+<path d="M41 135Q90 84 139 135Q90 186 41 135Z" fill="#0b231f" stroke-width="3"/>
+<circle cx="90" cy="135" r="19"/><circle cx="90" cy="135" r="13" fill="#d9b677"/>
+<path d="M90 120l6 15-6 15-6-15z" fill="#0b231f"/>
+</svg>

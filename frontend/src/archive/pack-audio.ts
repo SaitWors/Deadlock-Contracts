@@ -1,4 +1,5 @@
 type Cue =
+  | "complete"
   | "appear"
   | "press"
   | "tear"
@@ -13,6 +14,7 @@ type Cue =
 type SoundShape = readonly [from: number, to: number, duration: number, volume: number]
 
 const strikes: Partial<Record<Cue, SoundShape>> = {
+  complete: [750, 520, 0.32, 0.14],
   appear: [160, 107, 0.28, 0.14],
   press: [128, 75, 0.11, 0.19],
   land: [123, 82, 0.068, 0.12],

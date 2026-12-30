@@ -137,6 +137,8 @@ def test_gifts_are_recipient_only_pin_version_and_leave_daily_benefit_available(
     assert opened.status_code == 200, opened.text
     receipt = opened.json()
     assert receipt["kind"] == "GIFT_PACK_OPEN" and receipt["pack"]["price"] == 0
+    assert receipt["collection"] == {"before": 0, "after": 1}
+    assert receiver.get(f"/api/archive/openings/{gift_id}").status_code == 404
     assert {item["card"]["id"] for item in receipt["items"]} == {original_card}
     assert receiver.post(open_url, json=redeem).json() == receipt
     assert receiver.post(open_url, json={**redeem, "request_key": str(uuid4())}).status_code == 409
@@ -144,6 +146,8 @@ def test_gifts_are_recipient_only_pin_version_and_leave_daily_benefit_available(
     assert receiver.post(open_url, json={"remaining": 1, "request_key": str(uuid4())}).status_code == 200
     assert receiver.get("/api/archive/gift-packs").json()["items"] == []
     assert receiver.get("/api/archive/daily-pack").json()["available"] is True
+    assert receiver.get(f"/api/archive/openings/{receipt['id']}").json() == {"operation": receipt}
+    assert outsider.get(f"/api/archive/openings/{receipt['id']}").status_code == 404
     with factory() as db:
         assert db.scalar(select(func.count()).select_from(ArchiveItem).where(ArchiveItem.user_id == uid)) == 4
         assert db.scalar(select(func.count()).select_from(ArchiveLedger).where(ArchiveLedger.user_id == uid)) == 0

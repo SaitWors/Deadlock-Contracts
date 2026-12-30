@@ -122,6 +122,7 @@ export type Pack = {
   entries?: { card_id: string; weight: number; rank: Rank; percent: number; card: Card | null }[]
 }
 export type Receipt = {
+  collection?: { before: number; after: number }
   id: string
   kind: string
   delta: number

@@ -99,57 +99,6 @@ html:has(.pack-reveal[open]) {
   transform: translateY(2px) scale(.98);
 }
 
-.pack-envelope-body {
-  position: absolute;
-  inset: 15% 0 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  letter-spacing: .2em;
-  font-size: 12px;
-}
-
-.pack-tear-strip {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 15%;
-  display: flex;
-  transform-origin: 12% 100%;
-}
-
-.pack-envelope-body::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(ellipse at var(--pack-x,50%) var(--pack-y,50%), #fff3, transparent 64%);
-  opacity: 0;
-  transition: opacity .2s;
-}
-
-.pack-opening-scene:hover .pack-envelope-body::after {
-  opacity: .65;
-}
-
-.pack-tear-light {
-  position: absolute;
-  inset: 11% -5% auto;
-  height: 11%;
-  opacity: 0;
-  background: radial-gradient(ellipse, #ffefd4 0 5%, #e5b26c66 28%, transparent 68%);
-}
-
-.pack-tear-strip b {
-  display: grid;
-  place-items: center;
-  flex: 1;
-  font: 700 clamp(7px, 1.8vw, 10px)/1 var(--font-body);
-  letter-spacing: .08em;
-  border-top: 5px solid;
-  border-bottom: 2px dashed;
-}
-
 .pack-reveal-shell[data-stage=opening] .pack-opening-scene {
   animation: pack-burst var(--deal-time) step-end both,
     pack-clear-mouth 1ms var(--deal-at) step-end forwards;
@@ -184,7 +133,7 @@ html:has(.pack-reveal[open]) {
   --cols: 5;
   --rows: var(--rows-wide);
   --gaps: 4;
-  --height-fit: calc((100dvh - 36px - (var(--rows) - 1) * var(--gap)) / (1.5 * var(--rows)));
+  --height-fit: calc((100dvh - 154px - (var(--rows) - 1) * var(--gap)) / (1.5 * var(--rows)));
   --seat-width: min(168px, (100% - var(--gaps) * var(--gap)) / var(--cols), var(--height-fit));
   grid-area: 1 / 1;
   display: flex;
@@ -224,7 +173,7 @@ html:has(.pack-reveal[open]) {
 }
 
 .pack-card-motion {
-  transition: transform .6s cubic-bezier(.645,.045,.355,1), opacity .35s ease;
+  transition: transform .34s cubic-bezier(.645,.045,.355,1), opacity .35s ease;
 }
 
 .pack-reveal-shell[data-stage=opening] .pack-card-motion {
@@ -242,7 +191,7 @@ html:has(.pack-reveal[open]) {
 }
 
 .pack-card-scale {
-  transition: transform .6s cubic-bezier(.645,.045,.355,1);
+  transition: transform .34s cubic-bezier(.645,.045,.355,1);
 }
 
 .pack-card-motion[data-flight]:not([data-flight=returning]) .pack-card-scale {
@@ -277,15 +226,6 @@ html:has(.pack-reveal[open]) {
 }
 .pack-card-motion[data-flight=revealing] .card-surface-shine {
   animation: card-foil-arrive .5s ease-out;
-}
-
-.pack-deck .card-surface .card-surface-back {
-  gap: 0.55em;
-  font-size: clamp(6px, min(2vw, 2dvh), 12px);
-}
-
-.pack-deck .card-surface .card-surface-back > svg {
-  padding: 9%;
 }
 
 .pack-receipt-mark,
@@ -333,7 +273,7 @@ html:has(.pack-reveal[open]) {
   .pack-deck[data-pentagon=true] {
     --ring-gap: clamp(10px, 2.2dvh, 22px);
     --pitch: .19;
-    --seat-width: min(158px, (100dvh - 76px) / 4.5, (100vw - 44px) / 6);
+    --seat-width: min(158px, (100dvh - 155px) / 4.5, (100vw - 44px) / 6);
     width: auto;
     display: grid;
     grid-template-columns: repeat(12, calc(var(--seat-width) / 2));
@@ -343,11 +283,11 @@ html:has(.pack-reveal[open]) {
   }
   .pack-deck[data-pentagon=true][data-mixed=true] {
     --pitch: .41;
-    --seat-width: min(158px, (100dvh - 76px) / 4.5, (100vw - 44px) / 7.2);
+    --seat-width: min(158px, (100dvh - 155px) / 4.5, (100vw - 44px) / 7.2);
   }
   .pack-deck[data-pentagon=true]:has([data-wide=true] ~ [data-wide=true]) {
     --pitch: .62;
-    --seat-width: min(158px, (100dvh - 76px) / 4.5, (100vw - 44px) / 8.2);
+    --seat-width: min(158px, (100dvh - 155px) / 4.5, (100vw - 44px) / 8.2);
   }
 
   .pack-deck[data-pentagon=true] .pack-card-seat:nth-child(1) { grid-area: 1 / 6 / 2 / 8; --row-shift: 1; }

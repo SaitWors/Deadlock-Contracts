@@ -214,8 +214,8 @@ test("collection retires catalogue, wallet and duplicate recycling actions", asy
 
 test("claimed server status shows a countdown and can replay the saved daily receipt", async () => {
   const env = await mount({
-    fetcher(url, init) {
-      if (init.method === "POST") return response(receipt)
+    fetcher(url) {
+      if (url === "/api/archive/openings/" + receipt.id) return response({ operation: receipt })
       if (url.includes("/daily-pack"))
         return response(
           status({
@@ -232,6 +232,131 @@ test("claimed server status shows a countdown and can replay the saved daily rec
   assert.equal(button(env.doc, "Show today's pack").classList.contains("archive-primary"), false)
   await env.api.act(async () => button(env.doc, "Show today's pack").click())
   assert.ok(button(env.doc, "Reveal cards"))
+  assert.equal(
+    env.calls.filter(({ url }) => url === "/api/archive/openings/" + receipt.id).length,
+    1,
+  )
+  assert.equal(
+    env.calls.some(({ init }) => init.method === "POST"),
+    false,
+  )
+})
+
+test("expired session blocks another claim and keeps the original request for sign-in", async () => {
+  const env = await mount({
+    fetcher(_, init) {
+      if (init.method === "POST") return response({ detail: "Login required" }, 401)
+    },
+  })
+  await env.api.act(async () => button(env.doc, "Claim daily pack").click())
+  assert.match(
+    env.doc.querySelector(".ritual-daily-pack [role=alert]").textContent,
+    /Sign in again/,
+  )
+  assert.ok(button(env.doc, "Reload page"))
+  assert.equal(button(env.doc, "Retry claim"), undefined)
+  assert.equal(button(env.doc, "Claim daily pack"), undefined)
+  assert.equal(env.doc.querySelector("dialog[open]"), null)
+  assert.ok(env.w.sessionStorage.getItem("dc-daily-pack:account-a"))
+})
+
+test("retry after midnight uses the original UTC claim day and never silently claims the new day", async () => {
+  let day = "2026-12-21"
+  const env = await mount({
+    fetcher(url, init) {
+      if (init.method === "POST") {
+        if (day === "2026-12-21") throw new Error("Offline")
+        return response({ detail: "Day changed" }, 409)
+      }
+      if (url.includes("/daily-pack")) return response(status({ claim_day: day }))
+    },
+  })
+  await env.api.act(async () => button(env.doc, "Claim daily pack").click())
+  day = "2026-12-22"
+  await env.api.act(async () => env.w.dispatchEvent(new env.w.Event("focus")))
+  await env.api.act(async () => button(env.doc, "Retry claim").click())
+  const posts = env.calls.filter(({ init }) => init.method === "POST")
+  assert.equal(posts.length, 2)
+  assert.equal(JSON.parse(posts[0].init.body).claim_day, "2026-12-21")
+  assert.equal(posts[1].init.body, posts[0].init.body)
+  assert.equal(env.w.sessionStorage.getItem("dc-daily-pack:account-a"), null)
+  assert.equal(button(env.doc, "Retry claim"), undefined)
+  await env.api.act(async () => button(env.doc, "Refresh status").click())
+  assert.ok(button(env.doc, "Claim daily pack"))
+  assert.equal(env.calls.filter(({ init }) => init.method === "POST").length, 2)
+})
+
+test("a partial opening survives close and reload, reveal all shows the same server receipt", async () => {
+  const saved = {
+    ...receipt,
+    collection: { before: 7, after: 8 },
+    items: [
+      { id: "first", duplicate: false, card: { id: "rare", rank: "SSS", title: "Night watch" } },
+      { id: "second", duplicate: true, card: { id: "common", rank: "F", title: "Office copy" } },
+    ],
+  }
+  let issued = false
+  function fetcher(url, init) {
+    if (init.method === "POST") {
+      issued = true
+      return response(saved)
+    }
+    if (url.includes("/daily-pack") && issued)
+      return response(
+        status({ available: false, claimed_at: saved.created_at, operation_id: saved.id }),
+      )
+    if (url === "/api/archive/openings/" + saved.id) return response({ operation: saved })
+  }
+  function motion(w) {
+    w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  }
+  const { w, doc, api, calls } = await mount({ fetcher, setup: motion })
+  await api.act(async () => button(doc, "Claim daily pack").click())
+  await api.act(async () => doc.querySelector(".pack-opening-scene").click())
+  async function finish(selector, eventName, props) {
+    const event = Object.assign(new w.Event(eventName, { bubbles: true }), props)
+    await api.act(async () => doc.querySelector(selector).dispatchEvent(event))
+  }
+  await finish(".pack-opening-scene", "animationend", { animationName: "pack-burst" })
+  await api.act(async () =>
+    doc.querySelectorAll("dialog button[aria-label='Reveal card']")[1].click(),
+  )
+  await finish('[data-flight="lifting"]', "transitionend", { propertyName: "transform" })
+  await finish('[data-flight="revealing"] .card-surface-turn', "animationend", {
+    animationName: "pack-turn",
+  })
+  await api.act(async () => doc.querySelector("dialog[open]").close())
+  assert.equal(doc.querySelector(".pack-reveal-inline"), null)
+  assert.ok(button(doc, "Continue · 1/2"))
+  assert.equal(calls.filter(({ init }) => init.method === "POST").length, 1)
+  const env = await mount({
+    fetcher,
+    setup(newWindow) {
+      motion(newWindow)
+      const key = "dc-openings:account-a"
+      newWindow.localStorage.setItem(key, w.localStorage.getItem(key))
+    },
+  })
+  await env.api.act(async () => button(env.doc, "Continue · 1/2").click())
+  const dialog = env.doc.querySelector("dialog[open]")
+  assert.equal(dialog.querySelector(".pack-reveal-shell").dataset.stage, "cards")
+  assert.deepEqual(
+    [...dialog.querySelectorAll(".card-surface")].map((node) => node.dataset.revealed),
+    ["false", "true"],
+  )
+  await env.api.act(async () => button(dialog, "Reveal all").click())
+  assert.equal(dialog.querySelector(".pack-reveal-shell").dataset.stage, "results")
+  assert.equal(dialog.querySelectorAll(".card-surface[data-revealed=true]").length, 2)
+  assert.match(dialog.querySelector(".ritual-summary").textContent, /Collection · 7 → 8/)
+  assert.match(dialog.querySelector(".ritual-summary").textContent, /Top find · SSS\s+Night watch/)
+  assert.equal(dialog.querySelectorAll(".ritual-caption[data-copy=true]").length, 1)
+  await env.api.act(async () => button(dialog, "Back to packs").click())
+  await env.api.act(async () => button(env.doc, "View results").click())
+  assert.equal(env.doc.querySelector(".pack-reveal-shell").dataset.stage, "results")
+  assert.equal(
+    env.calls.some(({ init }) => init.method === "POST"),
+    false,
+  )
 })
 
 test("a saved uncertain daily claim survives remount and repeats the stored key", async () => {

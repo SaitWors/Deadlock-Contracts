@@ -39,9 +39,10 @@ LIMITS = {
     "css_winter_lazy": 12_000,
     "css_profile_lazy": 16_000,
     "largest_image": 600_000,
-    # Three mascot poses + four city/interior WebPs, all < 290 KB individually.
-    # Measured 2.96 MB for every asset including fonts; artwork below fold is lazy.
-    "assets_total": 3_100_000,
+    # Night Post adds one 83.6 KB print and ~24 KB of archive-only code, styles
+    # and engraving. Keep the entry limits and cap the print separately.
+    "night_post_cover": 85_000,
+    "assets_total": 3_215_000,
 }
 IMAGE_SUFFIXES = {".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"}
 SOULS_LAZY_ENTRIES = ("SoulWallet", "SoulsAdmin", "ExtractDialog", "SoulShatter")
@@ -198,6 +199,7 @@ def main() -> int:
         "css_winter_lazy": winter_css,
         "css_profile_lazy": profile_css,
         "largest_image": largest_image,
+        "night_post_cover": sum(path.stat().st_size for path in assets.glob("night-post-*.webp")),
         "assets_total": assets_total,
     }
 

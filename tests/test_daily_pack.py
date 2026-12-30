@@ -61,6 +61,42 @@ def test_daily_status_follows_the_claimed_release_across_owner_edits(community, 
     assert client.get("/api/archive/daily-pack?compact=true").json()["pack"] == {"title": "First edition"}
 
 
+def test_restore_one_opening_is_private_read_only_and_uses_original_collection(community, owner, monkeypatch):
+    factory, player = community
+    uid, client = player()
+    _, other = player()
+    release = pack(owner[1], published(factory))
+    monkeypatch.setattr(service, "utcnow", lambda: datetime(2026, 11, 2, tzinfo=timezone.utc))
+    first = claim(client).json()
+    assert first["collection"] == {"before": 0, "after": 1}
+    assert [item["duplicate"] for item in first["items"]] == [False, True]
+    url = f"/api/archive/openings/{first['id']}"
+    assert other.get(url).status_code == 404
+    assert client.get(url + "?scope=SANDBOX").status_code == 404
+    assert client.get(f"/api/archive/openings/{uuid4()}").status_code == 404
+    with TestClient(app) as anonymous:
+        assert anonymous.get(url).status_code == 401
+
+    edition = definition(published(factory, "A"), revision=1)
+    assert owner[1].put(f"/api/owner/archive/packs/{release['id']}", json=edition).status_code == 200
+    monkeypatch.setattr(service, "utcnow", lambda: datetime(2026, 11, 3, tzinfo=timezone.utc))
+    second = claim(client).json()
+    assert second["collection"] == {"before": 1, "after": 2}
+    for _ in range(2):
+        recovered = client.get(url)
+        assert "no-store" in recovered.headers["Cache-Control"]
+        assert recovered.json() == {"operation": first}
+    assert client.get("/api/archive/inventory").json()["total"] == 2
+    with factory() as db:
+        assert db.scalar(select(func.count()).select_from(ArchiveOperation).where(ArchiveOperation.user_id == uid)) == 2
+        assert db.scalar(select(func.count()).select_from(ArchiveItem).where(ArchiveItem.user_id == uid)) == 4
+        # A receipt created before the optional progress snapshot remains unchanged.
+        original = db.get(ArchiveOperation, first["id"])
+        original.result = {key: value for key, value in first.items() if key != "collection"}
+        db.commit()
+    assert client.get(url).json() == {"operation": {key: value for key, value in first.items() if key != "collection"}}
+
+
 def test_pack_views_and_daily_claim_do_not_load_every_card_image(community, owner):
     factory, player = community
     _, client = player()
@@ -95,7 +131,28 @@ def test_daily_utc_midnight_and_response_loss_replay(community, owner, monkeypat
     assert client.get('/api/archive/daily-pack').json()['available']
     second = claim(client).json()
     assert second['id'] != first['id']
+    assert second['collection'] == {"before": 1, "after": 1}
+    assert all(item["duplicate"] for item in second["items"])
     assert claim(client).json() == second
+
+
+def test_claim_day_protects_next_daily_grant_but_preserves_committed_retries(community, owner, monkeypatch):
+    factory, player = community
+    _, client = player()
+    pack(owner[1], published(factory))
+    url = "/api/archive/daily-pack"
+    monkeypatch.setattr(service, "utcnow", lambda: datetime(2026, 11, 2, 23, 59, tzinfo=timezone.utc))
+    day = client.get(url).json()["claim_day"]
+    assert day == "2026-11-02"
+    request = {"claim_day": day, "idempotency_key": str(uuid4())}
+    result = client.post(url + "/claim", json=request)
+    assert result.status_code == 200
+    monkeypatch.setattr(service, "utcnow", lambda: datetime(2026, 11, 3, tzinfo=timezone.utc))
+    assert client.post(url + "/claim", json=request).json() == result.json()
+    stale = {**request, "idempotency_key": str(uuid4())}
+    assert client.post(url + "/claim", json=stale).status_code == 409
+    assert client.get(url).json()["available"]
+    assert client.get("/api/archive/openings").json()["total"] == 1
 
 
 def test_missing_or_withdrawn_pool_does_not_consume_entitlement(community, owner):
@@ -237,6 +294,8 @@ def test_daily_v2_reuses_slots_without_changing_paid_guarantees(community, monke
     assert result.status_code == 200, result.text
     receipt = result.json()
     assert len(receipt['items']) == 5 and receipt['pack']['price'] == 0
+    assert receipt['pack']['kind'] == "SPECIAL_FOLDER"
+    assert receipt['collection'] == {"before": 0, "after": 2}
     assert [item['card']['rank'] for item in receipt['items']] == ['F', 'F', 'F', 'F', 'B']
     assert all(item['recycle_value'] == 0 for item in receipt['items'])
     with factory() as db:

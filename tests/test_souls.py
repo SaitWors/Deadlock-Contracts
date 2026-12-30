@@ -115,6 +115,8 @@ def test_rare_selection_and_extra_envelope_are_separate_from_daily(community, ow
                "claim_day": offer["claim_day"]}
     second = client.post(URL + "/envelope", json=payload).json()
     assert second["kind"] == "SOULS_PACK"
+    assert second["collection"] == {"before": 1, "after": 1}
+    assert client.get(f"/api/archive/openings/{second['id']}").json() == {"operation": second}
     assert second["id"] != first["id"] and second["balance_after"] == 50
     assert len(second["items"]) == len(first["items"])
     assert buy(client).status_code == 409

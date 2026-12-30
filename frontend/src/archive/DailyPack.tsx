@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import Icon from "../icons/Icon"
-import { request } from "../community/api"
+import { useReducedMotion } from "../Appearance"
+import PackSleeve, { restSleeve, tiltSleeve } from "./PackSleeve"
+import { bookmarkKey, bookmarks, sleeve } from "./opening"
+import { ApiError, request } from "../community/api"
 import { useLanguage } from "../i18n"
 import PackReveal from "./PackReveal"
 import type { FavoriteControls } from "./favorites"
 import type { Pack, Receipt } from "./types"
-import { savedKey, saveKey } from "./daily-pack-storage"
+import { savedDay, savedKey, saveKey } from "./daily-pack-storage"
 
 type DailyStatus = {
+  claim_day?: string
   available: boolean
   next_reset_at: string
   claimed_at: string | null
@@ -69,16 +72,41 @@ export default function DailyPack({
   const [status, setStatus] = useState<DailyStatus | null>(null)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [pending, setPending] = useState(() => savedKey(accountKey))
+  const pendingDay = useRef(savedDay(accountKey))
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [clock, setClock] = useState(Date.now())
+  const trigger = useRef<HTMLDivElement>(null)
+  const reduced = useReducedMotion()
+  const [expired, setExpired] = useState(false)
+  const [history, setHistory] = useState(() => bookmarks(accountKey))
   const currentAccount = useRef(accountKey)
   currentAccount.current = accountKey
   const claimFlight = useRef<AbortController | null>(null)
   const statusFlight = useRef<AbortController | null>(null)
   const onClaimedRef = useRef(onClaimed)
   onClaimedRef.current = onClaimed
+  const reportError = useCallback(
+    (reason: unknown) => {
+      if (reason instanceof ApiError && [401, 403].includes(reason.status)) {
+        setExpired(true)
+        setReceipt(null)
+        setStatus(null)
+      }
+      setError(
+        reason instanceof TypeError ||
+          !reason ||
+          typeof reason !== "object" ||
+          !("message" in reason)
+          ? language === "ru"
+            ? "Связь прервалась. Проверь подключение и повтори запрос."
+            : "Connection interrupted. Check your connection and try again."
+          : String(reason.message),
+      )
+    },
+    [language],
+  )
   const refresh = useCallback(async () => {
     statusFlight.current?.abort()
     const controller = new AbortController()
@@ -95,22 +123,25 @@ export default function DailyPack({
           : "Availability request timed out. Retry the request.",
       )
       if (controller.signal.aborted || currentAccount.current !== accountKey) return
+      setExpired(false)
       setStatus(result)
       setError("")
     } catch (reason) {
       if (
         (!controller.signal.aborted || isDeadlineError(reason)) &&
         currentAccount.current === accountKey
-      )
-        setError((reason as Error).message)
+      ) {
+        reportError(reason)
+      }
     } finally {
       if (statusFlight.current === controller && currentAccount.current === accountKey)
         setLoading(false)
     }
-  }, [accountKey, language])
+  }, [accountKey, language, reportError])
   useEffect(() => {
     setStatus(null)
     setReceipt(null)
+    pendingDay.current = savedDay(accountKey)
     setPending(savedKey(accountKey))
     setBusy(false)
     setError("")
@@ -131,10 +162,17 @@ export default function DailyPack({
     const visible = () => {
       if (document.visibilityState === "visible" && accountKey) void refresh()
     }
+    const sync = (event: StorageEvent) => {
+      if (event.key !== bookmarkKey(accountKey)) return
+      setHistory(bookmarks(accountKey))
+      if (!claimFlight.current) visible()
+    }
+    window.addEventListener("storage", sync)
     window.addEventListener("focus", visible)
     document.addEventListener("visibilitychange", visible)
     return () => {
       window.clearInterval(timer)
+      window.removeEventListener("storage", sync)
       window.removeEventListener("focus", visible)
       document.removeEventListener("visibilitychange", visible)
     }
@@ -149,27 +187,38 @@ export default function DailyPack({
     )
     return () => window.clearTimeout(timer)
   }, [status, refresh])
-  const claim = async () => {
-    if (
-      !accountKey ||
-      claimFlight.current ||
-      (!pending && !status?.available && !status?.claimed_at)
-    )
-      return
+  const claim = async (operation?: string) => {
+    if (!accountKey || claimFlight.current || (!operation && !pending && !status?.available)) return
     const controller = new AbortController()
     claimFlight.current = controller
     const key = pending || crypto.randomUUID()
-    saveKey(accountKey, key)
-    setPending(key)
+    const claimDay = pending ? pendingDay.current : status?.claim_day
+    if (!operation) {
+      pendingDay.current = claimDay
+      saveKey(accountKey, key, claimDay)
+      setPending(key)
+    }
     setBusy(true)
     setError("")
     try {
+      if (operation) {
+        const { operation: restored } = await dailyRequest<{ operation: Receipt }>(
+          "/api/archive/openings/" + encodeURIComponent(operation),
+          "",
+          {},
+          controller,
+          ru ? "Не удалось загрузить конверт вовремя." : "Opening request timed out.",
+        )
+        if (controller.signal.aborted || currentAccount.current !== accountKey) return
+        setReceipt(restored)
+        return
+      }
       const result = await dailyRequest<Receipt>(
         "/api/archive/daily-pack/claim",
         csrf,
         {
           method: "POST",
-          body: JSON.stringify({ scope: "REAL", idempotency_key: key }),
+          body: JSON.stringify({ scope: "REAL", idempotency_key: key, claim_day: claimDay }),
         },
         controller,
         ru
@@ -188,8 +237,14 @@ export default function DailyPack({
       if (
         (!controller.signal.aborted || isDeadlineError(reason)) &&
         currentAccount.current === accountKey
-      )
-        setError((reason as Error).message)
+      ) {
+        if (!operation && reason instanceof ApiError && reason.status === 409) {
+          saveKey(accountKey, "")
+          setPending("")
+          setStatus(null)
+        }
+        reportError(reason)
+      }
     } finally {
       if (claimFlight.current === controller) {
         claimFlight.current = null
@@ -197,110 +252,205 @@ export default function DailyPack({
       }
     }
   }
+  const today = status?.operation_id
+  const received = !!status?.claimed_at
+  const current = receipt && (!status || today === receipt.id) ? receipt : null
+  const bookmark = history.find((entry) => entry.id === today)
+  const available = !!status?.available
+  const eligible = !expired && !!(available || pending || today)
+  const disabled = busy || !accountKey || (!current && (loading || !eligible))
+  const title =
+    status?.pack?.title || current?.pack?.title || (ru ? "Ежедневный конверт" : "Daily pack")
+  const count = status?.pack?.draws || current?.items.length
+  const action = busy
+    ? pending
+      ? ru
+        ? "Получаем…"
+        : "Claiming…"
+      : ru
+        ? "Загрузка…"
+        : "Loading…"
+    : pending
+      ? ru
+        ? "Повторить получение"
+        : "Retry claim"
+      : bookmark && bookmark.seen.length < bookmark.total
+        ? (ru ? "Продолжить" : "Continue") + " · " + bookmark.seen.length + "/" + bookmark.total
+        : received
+          ? ru
+            ? "Показать сегодняшний конверт"
+            : "Show today's pack"
+          : ru
+            ? "Получить ежедневный конверт"
+            : "Claim daily pack"
+  const activate = () => {
+    if (current) trigger.current?.querySelector("button")?.click()
+    else void claim((!pending && today) || undefined)
+  }
+  const reveal = receipt && (
+    <div ref={trigger} className="ritual-daily-receipt">
+      <PackReveal
+        key={receipt.id}
+        receipt={receipt}
+        favorites={favorites}
+        onDismiss={() => setHistory(bookmarks(accountKey))}
+        onDuplicates={onDuplicates}
+      />
+    </div>
+  )
   return (
-    <section className="ritual-daily-pack" aria-labelledby="daily-pack-title">
-      <div className="ritual-pack-art" aria-hidden="true">
-        <Icon name="mail" size={72} />
-        <span>
-          DEADLOCK
-          <br />
-          CONTRACTS
-        </span>
-        <i>DC</i>
-      </div>
-      <div className="ritual-pack-copy">
-        <small>{ru ? "ОДИН КОНВЕРТ КАЖДЫЙ ДЕНЬ · UTC" : "ONE PACK EACH DAY · UTC"}</small>
-        <h2 id="daily-pack-title">
-          {status?.pack?.title ||
-            (!status && receipt?.pack?.title) ||
-            (ru ? "Ежедневный конверт" : "Daily pack")}
-        </h2>
-        {loading && !status && (
-          <p role="status">{ru ? "Проверяем доступность…" : "Checking availability…"}</p>
-        )}
-        {status && (!pending || busy) && (
-          <>
-            <p>
-              {status.claimed_at
-                ? ru
-                  ? "Сегодняшний конверт уже в коллекции."
-                  : "Today's pack is in your collection."
-                : status.available
-                  ? ru
-                    ? `Уже можно забрать бесплатно. Карточек внутри · ${status.pack?.draws ?? "—"}`
-                    : `Free to claim now · ${status.pack?.draws ?? "—"} cards`
-                  : ru
-                    ? "Конверт пока недоступен. Попробуй обновить статус позже."
-                    : "The daily pack is currently unavailable. Try refreshing its status later."}
-            </p>
-            {(status.claimed_at || status.available) && (
-              <div className="ritual-pack-reset">
-                {status.claimed_at ? (
-                  <>
-                    <span>{ru ? "До следующего конверта" : "Next pack in"}</span>
-                    <strong aria-label={ru ? "До следующего сброса" : "Time to next reset"}>
-                      {countdown(status.next_reset_at, clock)}
-                    </strong>
-                  </>
-                ) : (
-                  <span>{ru ? "Забери до" : "Claim by"}</span>
-                )}
-                <time dateTime={status.next_reset_at}>
-                  {new Date(status.next_reset_at).toLocaleString(locale, {
-                    timeZone: "UTC",
-                    timeZoneName: "short",
-                  })}
-                </time>
-              </div>
-            )}
-          </>
-        )}
-        {error && <p role="alert">{error}</p>}
-        {pending && !busy && (
-          <p>
-            {ru
-              ? "Запрос сохранён. Повтор вернёт тот же результат."
-              : "Your claim is saved. Retrying returns the same result."}
-          </p>
-        )}
-        <div className="archive-actions">
-          {(status?.available || pending || (status?.claimed_at && !receipt)) && (
-            <button
-              className={status?.claimed_at && !pending ? undefined : "archive-primary"}
-              disabled={busy || !accountKey || loading}
-              onClick={() => void claim()}
-            >
-              {busy
-                ? ru
-                  ? "Получаем…"
-                  : "Claiming…"
-                : pending
-                  ? ru
-                    ? "Повторить получение"
-                    : "Retry claim"
-                  : status?.claimed_at
-                    ? ru
-                      ? "Показать сегодняшний конверт"
-                      : "Show today's pack"
-                    : ru
-                      ? "Получить ежедневный конверт"
-                      : "Claim daily pack"}
-            </button>
-          )}
-          <button disabled={busy || loading || !accountKey} onClick={() => void refresh()}>
-            {ru ? "Обновить статус" : "Refresh status"}
+    <>
+      <section
+        className="ritual-daily-pack"
+        data-sleeve={sleeve(status?.pack?.kind ?? current?.pack?.kind)}
+        aria-labelledby="daily-pack-title"
+      >
+        <div className="ritual-display">
+          <button
+            type="button"
+            className="ritual-object"
+            data-reduced={reduced}
+            disabled={disabled}
+            aria-label={title}
+            onClick={activate}
+            onPointerMove={reduced ? undefined : tiltSleeve}
+            onPointerLeave={restSleeve}
+            onPointerCancel={restSleeve}
+            onPointerUp={restSleeve}
+          >
+            <span className="pack-wrapper-pose" aria-hidden="true">
+              <PackSleeve />
+            </span>
           </button>
         </div>
-        {receipt && (
-          <div className="ritual-daily-receipt" role="status">
-            <p>{ru ? "Карточки сохранены в коллекции." : "Cards saved to your collection."}</p>
-            <PackReveal key={receipt.id} receipt={receipt} favorites={favorites} />
-            {onDuplicates && receipt.items.some((item) => item.duplicate) && (
-              <button onClick={onDuplicates}>{ru ? "К дубликатам" : "View duplicates"}</button>
+        <div className="ritual-pack-copy">
+          <small>
+            {ru ? "Ночная почта" : "Night post"}　✦　{ru ? "Выпуск дня" : "Daily edition"}
+          </small>
+          <h2 id="daily-pack-title">{title}</h2>
+          {count ? (
+            <div className="ritual-postmark">
+              <b>
+                {ru ? "Карточек" : "Cards"} · {count}
+              </b>
+              <span>
+                {received || current
+                  ? ru
+                    ? "В коллекции"
+                    : "Collected"
+                  : available
+                    ? ru
+                      ? "Бесплатно"
+                      : "Free"
+                    : ru
+                      ? "Ожидание"
+                      : "On hold"}
+              </span>
+            </div>
+          ) : null}
+          {loading && !status && !receipt && (
+            <p role="status">{ru ? "Проверяем доступность…" : "Checking availability…"}</p>
+          )}
+          {expired ? (
+            <p role="alert">
+              {ru
+                ? "Сессия истекла. Войди снова, чтобы продолжить."
+                : "Session expired. Sign in again to continue."}
+            </p>
+          ) : error ? (
+            <p role="alert">{error}</p>
+          ) : pending && !busy ? (
+            <p>
+              {ru
+                ? "Запрос сохранён. Повтор вернёт тот же результат."
+                : "Your claim is saved. Retrying returns the same result."}
+            </p>
+          ) : received || current ? (
+            <p>
+              {ru
+                ? "Карточки уже в коллекции. Можно вернуться к открытию в любое время сегодня."
+                : "Cards saved to your collection. Revisit this opening any time today."}
+            </p>
+          ) : (
+            status && (
+              <p>
+                {available
+                  ? ru
+                    ? "Сорви печать и переворачивай карты в любом порядке. Все они останутся в коллекции."
+                    : "Break the seal and turn the cards in any order. Keep every card in your collection."
+                  : ru
+                    ? "Конверт пока недоступен. Проверь позже."
+                    : "Daily pack unavailable. Check again later."}
+              </p>
+            )
+          )}
+          <div className="ritual-claim">
+            {reveal}
+            {!current && eligible && (
+              <button
+                type="button"
+                data-next-pack={available && !pending ? "" : undefined}
+                className={received && !pending ? "ritual-resume" : "archive-primary"}
+                disabled={disabled}
+                onClick={activate}
+              >
+                {action}
+              </button>
+            )}
+            {expired ? (
+              <button onClick={() => window.location.reload()}>
+                {ru ? "Обновить страницу" : "Reload page"}
+              </button>
+            ) : (
+              ((!eligible && !current) || error) && (
+                <button disabled={busy || loading || !accountKey} onClick={() => void refresh()}>
+                  {ru ? "Обновить статус" : "Refresh status"}
+                </button>
+              )
             )}
           </div>
-        )}
-      </div>
-    </section>
+          {status && (received || available) && (
+            <div className="ritual-pack-reset">
+              {received ? (
+                <>
+                  <span>{ru ? "До следующего конверта" : "Next pack in"}</span>
+                  <strong aria-label={ru ? "До следующего сброса" : "Time to next reset"}>
+                    {countdown(status.next_reset_at, clock)}
+                  </strong>
+                </>
+              ) : (
+                <span>{ru ? "Забери до" : "Claim by"}</span>
+              )}
+              <time dateTime={status.next_reset_at}>
+                {new Date(status.next_reset_at).toLocaleString(locale, {
+                  day: "numeric",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  timeZone: "UTC",
+                  timeZoneName: "short",
+                })}
+              </time>
+            </div>
+          )}
+        </div>
+      </section>
+      {!expired &&
+        history
+          .filter(
+            (entry) =>
+              entry.id !== today && entry.id !== receipt?.id && entry.seen.length < entry.total,
+          )
+          .map((entry) => (
+            <button
+              key={entry.id}
+              className="ritual-resume"
+              disabled={busy}
+              onClick={() => void claim(entry.id)}
+            >
+              {ru ? "Продолжить открытие" : "Resume opening"} · {entry.seen.length}/{entry.total}
+            </button>
+          ))}
+    </>
   )
 }
