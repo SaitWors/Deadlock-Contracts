@@ -3,20 +3,22 @@
 [data-sleeve=brass] { --haze:#613925; --brass:#ffc088; }
 [data-sleeve=winter] { --haze:#314f69; --brass:#b5dfef; }
 .ritual-daily-pack {
-  display:grid; grid-template-columns:1fr 1fr; position:relative; isolation:isolate;
-  align-items:center; min-height:clamp(420px,55vh,580px); margin-bottom:16px;
-  background:linear-gradient(100deg,#07151112,#081512f2 72%),radial-gradient(ellipse at 26% 48%,var(--haze),#132925 52%,#091713);
-  border:1px solid #ad8e537a; color:var(--paper);
-  box-shadow:inset 0 0 0 6px #0e201c,inset 0 0 0 7px #c497523b;
+  display:grid; grid-template-columns:1fr 1fr;
+  align-items:center; min-height:clamp(420px,55vh,580px);
 }
-.ritual-daily-pack::before,.pack-reveal-shell::before {
+html[data-theme] .bureau-app .archive-page[data-view=packs] :is(.souls-envelope,.archive-receipt) {
+  border:0; background:none; box-shadow:none; padding:16px 0; margin:0; text-align:center;
+}
+.archive-page[data-view=packs] :is(.archive-actions,.archive-receipt > header) { justify-content:center; }
+html[data-theme] .archive-page[data-view=packs] .archive-receipt > header { border:0; padding:0; }
+.pack-reveal-shell::before {
   content:""; position:absolute; inset:0; pointer-events:none; z-index:-1;
   background:url("/assets/ritual/bureau-atmosphere.avif") center/cover; opacity:.15;
 }
-.ritual-display { position:relative; display:grid; place-items:center; padding:48px 0; overflow:hidden; }
-.ritual-display::before,.pack-reveal-shell::after {
+.ritual-display { display:grid; place-items:center; padding:48px 0; }
+.pack-reveal-shell::after {
   content:""; position:absolute; pointer-events:none; z-index:-1;
-  width: min(100%,54vh); aspect-ratio:1; background:url("./astrolabe.svg?no-inline") center/contain no-repeat; opacity:.55;
+  aspect-ratio:1; background:url("./astrolabe.svg?no-inline") center/contain no-repeat;
 }
 .ritual-display .ritual-object,.pack-reveal-shell:not([data-winter]) .pack-opening-scene {
   display:block; width:min(248px,47%,28dvh); aspect-ratio:3/5; position:relative;
@@ -64,30 +66,28 @@
   font:700 11px/1.6 var(--font-body); text-transform:uppercase; letter-spacing:.18em; color:var(--brass);
 }
 html[data-theme] .archive-page .ritual-pack-copy h2 {
-  margin:16px 0; color:var(--paper); font-size:clamp(36px,4.4vw,70px); line-height:1.04; text-wrap:balance;
+  margin:16px 0; color:var(--ns-text); font-size:clamp(36px,4.4vw,70px); line-height:1.04; text-wrap:balance;
 }
 .ritual-postmark,.ritual-claim,.ritual-pack-reset,.ritual-controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
-.ritual-postmark { color:#bedfc5; font-size:14px; }
-.ritual-postmark b { color:var(--brass); border-right:1px solid #b6965b82; padding-right:12px; }
-.ritual-daily-pack .ritual-pack-copy > p { margin:18px 0 22px; color:#c7cfc3; font:400 16px/1.55 var(--font-body); max-width:38ch; }
-.ritual-daily-pack .ritual-pack-copy [role=alert] { color:#ffb996; }
-.ritual-pack-reset { color:#bbc7be; font:500 13px/1.5 var(--font-body); margin-top:17px; gap:4px 8px; }
-.ritual-pack-reset strong { font-size:18px; font-variant-numeric:tabular-nums; color:var(--paper); }
-.ritual-pack-reset time { color:#e7d8ba; }
+.ritual-postmark { color:var(--ns-success); font-size:14px; }
+.ritual-postmark b { color:var(--ns-warning); border-right:1px solid var(--ns-line); padding-right:12px; }
+.ritual-daily-pack .ritual-pack-copy > p { margin:18px 0 22px; color:var(--ns-muted); font:400 16px/1.55 var(--font-body); max-width:38ch; }
+.ritual-daily-pack .ritual-pack-copy [role=alert] { color:var(--ns-danger); }
+.ritual-pack-reset { color:var(--ns-muted); font:500 13px/1.5 var(--font-body); margin-top:17px; gap:4px 8px; }
+.ritual-pack-reset strong { font-size:18px; font-variant-numeric:tabular-nums; color:var(--ns-text); }
+.ritual-pack-reset time,.ritual-pack-copy > small { color:var(--ns-warning); }
 html[data-theme] .archive-page .ritual-claim :is(.archive-primary,.ritual-resume):not(dialog *) {
   color:#182020!important; font-size:15px; font-weight:700; padding:12px 24px; min-height:50px;
   background:var(--brass)!important; border:1px solid var(--brass)!important;
-  box-shadow:inset 0 0 0 3px #e4bb72,inset 0 0 0 4px #6751288c!important;
 }
 .ritual-claim button:hover,.ritual-controls button:hover { filter:brightness(1.13); }
 @media (max-width:760px) {
   .archive-page[data-view=packs] { display:flex; flex-direction:column; }
   .archive-page[data-view=packs] > .archive-tabs { order:1; }
   .ritual-daily-pack { grid-template-columns:minmax(0,1fr); text-align:center; }
-  .ritual-display { padding:30px 0 16px; }
-  .ritual-display::before { width:min(90vw,37dvh); }
-  .ritual-display .ritual-object { width:clamp(110px,17dvh,186px); }
-  .ritual-pack-copy { margin:auto; padding:12px 18px 28px; }
+  .ritual-display { padding:clamp(12px,10dvh - 54px,30px) 0 12px; }
+  .ritual-display .ritual-object { width:clamp(96px,17dvh,186px); }
+  .ritual-pack-copy { margin:auto; padding:10px 12px 20px; }
   .ritual-pack-copy :is(.ritual-postmark,.ritual-claim,.ritual-pack-reset) { justify-content:center; }
   html[data-theme] .archive-page .ritual-pack-copy h2 { margin:9px auto; font-size:clamp(28px,8vw,40px); }
   .ritual-daily-pack .ritual-pack-copy > p { margin:10px auto 14px; font-size:14px; }
