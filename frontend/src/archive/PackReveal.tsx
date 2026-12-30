@@ -1,15 +1,10 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type PointerEvent,
-} from "react"
+import { lazy, Suspense, useContext, useEffect, useRef, useState, type CSSProperties } from "react"
 import Icon from "../icons/Icon"
 import { useLanguage } from "../i18n"
 import { useAppearance, useEffectsQuality, useReducedMotion } from "../Appearance"
+import { bookmarks, PackRoom, remember, sleeve } from "./opening"
+import PackShare from "./PackShare"
+import PackSleeve, { restSleeve, tiltSleeve } from "./PackSleeve"
 import CardSurface from "./CardSurface"
 import { FavoriteButton, FavoriteError, type FavoriteControls } from "./favorites"
 import { createPackAudio } from "./pack-audio"
@@ -19,6 +14,7 @@ import { PACK_REVEAL_PROFILE, revealProfile, type RevealProfile } from "./reveal
 import { RANKS, type Receipt } from "./types"
 import "./pack-reveal.css"
 import "./nightshift-archive.css"
+import "./night-post.css"
 
 const loadWinterGift = () => import("./WinterGift")
 const WinterGift = lazy(loadWinterGift)
@@ -41,15 +37,23 @@ export default function PackReveal({
   receipt,
   favorites,
   preview = false,
+  onDismiss,
+  onDuplicates,
 }: {
   receipt: Receipt
   favorites?: FavoriteControls
   preview?: boolean
+  onDismiss?: () => void
+  onDuplicates?: () => void
 }) {
   const { language } = useLanguage()
   const ru = language === "ru"
   const reduced = useReducedMotion()
-  const { appearance } = useAppearance()
+  const { appearance, update } = useAppearance()
+  const room = useContext(PackRoom)
+  const account = room?.account ?? ""
+  const releaseLock = useRef<(() => void) | null>(null)
+  const [locked, setLocked] = useState(false)
   const winter = receipt.pack?.kind === "WINTER_RITUAL" && appearance.winterEffects
   const dialogRef = useRef<HTMLDialogElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -73,6 +77,7 @@ export default function PackReveal({
   const title = receipt.pack?.title || (ru ? "Карточки архива" : "Archive cards")
   const activeItem = receipt.items.find(({ id }) => flight?.id === id)
   const profile = activeItem && revealProfile(activeItem.card)
+  const fast = activeItem && ["F", "E", "D", "C", "B"].includes(activeItem.card.rank)
   const dealTime = DEAL_MS + LAND_MS + STAGGER_MS * Math.max(0, receipt.items.length - 1)
   const mixed = receipt.items.some(({ card }) => wideCard(card))
   const quality = useEffectsQuality()
@@ -101,12 +106,39 @@ export default function PackReveal({
     if (!appearance.packSound) stopAudio()
   }, [appearance.packSound])
 
-  useEffect(() => () => stopSession(), [])
+  useEffect(() => {
+    const controller = new AbortController()
+    if (account && receipt.items.length) {
+      // A discarded StrictMode mount must not contend with its own replacement.
+      queueMicrotask(() => {
+        if (!controller.signal.aborted) open(controller.signal)
+      })
+    }
+    return () => {
+      controller.abort()
+      releaseLock.current?.()
+      stopSession()
+    }
+  }, [account, receipt.id])
+
+  useEffect(() => {
+    if (!isOpen || !account) return
+    remember(
+      account,
+      receipt,
+      results ? receipt.items.map((item) => item.id) : revealed,
+      stage !== "sealed",
+    )
+  }, [isOpen, stage, results, revealed, account, receipt])
+
+  useEffect(() => {
+    if (isOpen && results && !reduced) audio.current?.play("complete")
+  }, [isOpen, results, reduced])
 
   useEffect(() => {
     if (!isOpen) return
     if (stage === "sealed") sealRef.current?.focus()
-    if (stage === "cards" || (stage === "results" && reduced)) {
+    if (stage === "cards" || results) {
       const seat = seats.current.values().next().value
       seat?.querySelector("button")?.focus({ preventScroll: true })
     }
@@ -116,10 +148,10 @@ export default function PackReveal({
     if (!isOpen || reduced) return
     const phase = flight?.phase
     const phaseDelay = {
-      lifting: 850,
+      lifting: fast ? 460 : 850,
       charging: chargeMs,
       revealing: (profile?.turnMs ?? 600) + 110,
-      returning: 700,
+      returning: 460,
       inspect: undefined,
     }
     const delay = stage === "opening" ? dealTime + 150 : phase && phaseDelay[phase]
@@ -131,7 +163,7 @@ export default function PackReveal({
       else if (phase) finishFlight(phase)
     }, delay)
     return () => window.clearTimeout(timer)
-  }, [isOpen, reduced, stage, flight?.id, flight?.phase, dealTime, chargeMs, profile?.turnMs])
+  }, [isOpen, reduced, stage, flight?.id, flight?.phase, dealTime, chargeMs, profile?.turnMs, fast])
 
   useEffect(() => {
     if (!isOpen || reduced) return
@@ -231,21 +263,52 @@ export default function PackReveal({
     )
   }
 
-  const open = () => {
+  // A second tab may read the same receipt, never run two interactive scenes for it.
+  function open(signal?: AbortSignal) {
+    if (dialogRef.current?.open) return
+    if (!account || !navigator.locks) return enter()
+    void navigator.locks
+      .request("dc:opening:" + receipt.id, { ifAvailable: true }, (lock) => {
+        if (signal?.aborted || !dialogRef.current) return
+        if (!lock) {
+          setLocked(true)
+          return
+        }
+        return new Promise<void>((release) => {
+          releaseLock.current = release
+          enter()
+        })
+      })
+      .catch(() => {
+        if (!signal?.aborted && dialogRef.current) enter()
+      })
+  }
+
+  function enter() {
     if (winter && !reduced) void loadWinterGift().catch(() => {})
     if (dialogRef.current?.open) return
     stopSession()
-    setRevealed([])
+    setLocked(false)
+    const saved = account ? bookmarks(account).find((entry) => entry.id === receipt.id) : null
+    const seen = saved
+      ? receipt.items.filter((item) => saved.seen.includes(item.id)).map((item) => item.id)
+      : account
+        ? revealed
+        : []
+    const done = seen.length === receipt.items.length || reduced || (account && completed)
+    setRevealed(seen)
     setFlight(null)
     setFavoriteError(null)
     pointerStart.current = null
     setShowInlineResults(false)
-    setStage(reduced || !receipt.items.length ? "results" : "sealed")
+    setStage(
+      done ? "results" : saved?.opened || (account && stage === "cards") ? "cards" : "sealed",
+    )
     dialogRef.current?.showModal()
     setIsOpen(true)
     if (!reduced) {
       void prewarmRevealEffects()
-      if (appearance.packSound) {
+      if (appearance.packSound && !account) {
         audio.current = createPackAudio()
         audio.current?.play("appear")
       }
@@ -292,8 +355,15 @@ export default function PackReveal({
     } as CSSProperties
   }
 
+  const resumeAudio = () => {
+    if (appearance.packSound && !reduced) {
+      audio.current ??= createPackAudio()
+      audio.current?.resume()
+    }
+  }
+
   const breakSeal = () => {
-    audio.current?.resume()
+    resumeAudio()
     const exitOffset = (sealRef.current?.getBoundingClientRect().height ?? 0) * 0.24
     for (const [id, seat] of seats.current) {
       const { x, y } = positionFromCenter(id)
@@ -305,7 +375,7 @@ export default function PackReveal({
 
   const inspect = (id: string) => {
     if (flight || stage === "opening" || stage === "sealed") return
-    audio.current?.resume()
+    resumeAudio()
     setFavoriteError(null)
     const position = flightPosition(id)
     setFlight(
@@ -355,18 +425,23 @@ export default function PackReveal({
     )
   }
 
-  const tiltSeal = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType !== "mouse" || stage !== "sealed" || reduced) return
-    const { left, top, width, height } = event.currentTarget.getBoundingClientRect()
-    if (!width || !height) return
-    const x = (event.clientX - left) / width
-    const y = (event.clientY - top) / height
-    event.currentTarget.style.setProperty("--pack-x", `${x * 100}%`)
-    event.currentTarget.style.setProperty("--pack-y", `${y * 100}%`)
-    event.currentTarget.style.setProperty("--pack-rx", `${(0.5 - y) * 12}deg`)
-    event.currentTarget.style.setProperty("--pack-ry", `${(x - 0.5) * 14}deg`)
+  function revealAll() {
+    stopSession()
+    setFlight(null)
+    setStage("results")
+    resumeAudio()
   }
 
+  function leave(action?: () => void) {
+    dialogRef.current?.close()
+    action?.()
+  }
+
+  const rare = receipt.items.find((item) => item.id === highlight)?.card
+  const newCount = receipt.items.filter((item) => !item.duplicate).length
+  const inspected = flight?.phase === "inspect" && activeItem
+  const controlSelector =
+    ".pack-opening-scene, .pack-card-seat, .winter-reveal-actions, .ritual-controls"
   const backdropAction = () => {
     if (!flight) {
       dialogRef.current?.close()
@@ -380,19 +455,36 @@ export default function PackReveal({
 
   return (
     <>
-      <button ref={triggerRef} type="button" className="archive-primary" onClick={open}>
-        {preview
+      <button ref={triggerRef} type="button" className="archive-primary" onClick={() => open()}>
+        {account && completed
           ? ru
-            ? "Просмотреть анимацию"
-            : "Preview animation"
-          : completed
-            ? ru
-              ? "Повторить открытие"
-              : "Replay reveal"
-            : ru
-              ? "Раскрыть карточки"
-              : "Reveal cards"}
+            ? "Итоги открытия"
+            : "View results"
+          : account && stage === "cards"
+            ? (ru ? "Продолжить" : "Continue") +
+              " · " +
+              revealed.length +
+              "/" +
+              receipt.items.length
+            : preview
+              ? ru
+                ? "Просмотреть анимацию"
+                : "Preview animation"
+              : completed
+                ? ru
+                  ? "Повторить открытие"
+                  : "Replay reveal"
+                : ru
+                  ? "Раскрыть карточки"
+                  : "Reveal cards"}
       </button>
+      {locked && (
+        <p role="status">
+          {ru
+            ? "Конверт открыт в другой вкладке. Закрой её и продолжи здесь."
+            : "This pack is open in another tab. Close it to continue here."}
+        </p>
+      )}
       {showInlineResults && (
         <div
           className="pack-reveal-inline archive-grid"
@@ -425,11 +517,7 @@ export default function PackReveal({
         aria-label={title}
         onPointerDownCapture={(event) => {
           pointerStart.current = {
-            object: Boolean(
-              (event.target as Element).closest(
-                ".pack-opening-scene, .pack-card-seat, .winter-reveal-actions",
-              ),
-            ),
+            object: Boolean((event.target as Element).closest(controlSelector)),
             x: event.clientX,
             y: event.clientY,
           }
@@ -443,27 +531,35 @@ export default function PackReveal({
             (origin.object || Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 12)
           )
             return
-          if (
-            !(event.target as Element).closest(
-              ".pack-opening-scene, .pack-card-seat, .winter-reveal-actions",
-            )
-          )
-            backdropAction()
+          if (!(event.target as Element).closest(controlSelector)) backdropAction()
         }}
         onClose={() => {
           if (dialogRef.current?.open) return
           stopSession()
           setIsOpen(false)
           setFlight(null)
-          setShowInlineResults(true)
-          setCompleted(true)
-          triggerRef.current?.focus()
+          releaseLock.current?.()
+          releaseLock.current = null
+          setShowInlineResults(!account)
+          setCompleted(!account || results)
+          if (stage === "opening") setStage("cards")
+          onDismiss?.()
+          if (!document.activeElement?.closest("[data-next-pack],dialog[open]"))
+            triggerRef.current?.focus({ preventScroll: true })
         }}
       >
         {isOpen && (
           <div
             className="pack-reveal-shell"
+            data-room={!!room}
             data-stage={stage}
+            data-sleeve={sleeve(receipt.pack?.kind)}
+            data-focus={!!flight}
+            data-rarity={
+              flight && ["revealing", "inspect"].includes(flight.phase)
+                ? activeItem?.card.rank
+                : undefined
+            }
             data-winter={winter || undefined}
             data-reduced={reduced}
             data-quality={quality}
@@ -481,7 +577,111 @@ export default function PackReveal({
                     : undefined
               }
             />
-            {winter && !results && (
+            {room && !flight && (
+              <div className="ritual-controls ritual-hud">
+                {!reduced && !results && (
+                  <button
+                    type="button"
+                    aria-pressed={appearance.packSound}
+                    onClick={() => {
+                      if (!appearance.packSound) {
+                        audio.current = createPackAudio()
+                        audio.current?.play("press")
+                      }
+                      update({ packSound: !appearance.packSound })
+                    }}
+                  >
+                    {ru ? "Звук" : "Sound"} ·{" "}
+                    {appearance.packSound ? (ru ? "вкл" : "on") : ru ? "выкл" : "off"}
+                  </button>
+                )}
+                <button
+                  className="ritual-close"
+                  aria-label={ru ? "Закрыть" : "Close"}
+                  type="button"
+                  onClick={() => leave()}
+                >
+                  <Icon name="x" size={20} />
+                </button>
+              </div>
+            )}
+            {room && !results && !flight && (
+              <div className="ritual-controls ritual-guide">
+                <span>
+                  {stage === "cards"
+                    ? (ru ? "Выбери карточку" : "Choose a card") +
+                      " · " +
+                      revealed.length +
+                      "/" +
+                      receipt.items.length
+                    : stage === "sealed"
+                      ? winter
+                        ? ru
+                          ? "Развяжи подарок"
+                          : "Unwrap the gift"
+                        : ru
+                          ? "Нажми на печать"
+                          : "Tap the seal"
+                      : ""}
+                </span>
+                <button type="button" className="ritual-all" onClick={revealAll}>
+                  {ru ? "Раскрыть все" : "Reveal all"}
+                </button>
+              </div>
+            )}
+            {room && flight && (
+              <div className="ritual-controls ritual-inspect">
+                {inspected ? (
+                  <>
+                    <strong className="ritual-find">
+                      {inspected.card.rank} ·{" "}
+                      {inspected.duplicate
+                        ? ru
+                          ? "Дубль"
+                          : "Duplicate"
+                        : ru
+                          ? "Новая карточка"
+                          : "New card"}
+                    </strong>
+                    {favorites && (
+                      <FavoriteButton controls={favorites} cardId={inspected.card.id} />
+                    )}
+                    <button type="button" onClick={() => void returnCard()}>
+                      {ru ? "Вернуть карту" : "Return card"}
+                    </button>
+                    {favorites && <FavoriteError controls={favorites} />}
+                  </>
+                ) : (
+                  flight.phase !== "returning" && (
+                    <button type="button" onClick={backdropAction}>
+                      {ru ? "Пропустить" : "Skip"}
+                    </button>
+                  )
+                )}
+              </div>
+            )}
+            {room && results && (
+              <div className="ritual-controls ritual-summary" inert={!!flight}>
+                <small>{title}</small>
+                <h2>{ru ? "Итоги открытия" : "Pack results"}</h2>
+                <p>
+                  {ru ? "Новых" : "New"} · {newCount}　{ru ? "Дублей" : "Duplicates"} ·{" "}
+                  {receipt.items.length - newCount}
+                  {receipt.collection && (
+                    <span>
+                      {ru ? "Коллекция" : "Collection"} · {receipt.collection.before} →{" "}
+                      {receipt.collection.after}
+                    </span>
+                  )}
+                </p>
+                {rare && (
+                  <strong>
+                    {ru ? "Лучшая находка" : "Top find"} · {rare.rank}　{rare.title}
+                  </strong>
+                )}
+              </div>
+            )}
+            {winter && !room && !results && (
               <div className="winter-reveal-actions">
                 <button
                   type="button"
@@ -512,12 +712,10 @@ export default function PackReveal({
                       : "Break the seal"
                 }
                 aria-disabled={stage === "opening"}
-                onPointerMove={tiltSeal}
-                onPointerLeave={(event) => {
-                  for (const name of ["--pack-x", "--pack-y", "--pack-rx", "--pack-ry"]) {
-                    event.currentTarget.style.removeProperty(name)
-                  }
-                }}
+                onPointerMove={stage === "sealed" && !reduced ? tiltSleeve : undefined}
+                onPointerLeave={restSleeve}
+                onPointerCancel={restSleeve}
+                onPointerUp={restSleeve}
                 onClick={() => {
                   if (stage === "sealed") breakSeal()
                 }}
@@ -540,19 +738,7 @@ export default function PackReveal({
                           <WinterGift />
                         </Suspense>
                       ) : (
-                        <>
-                          <span className="pack-envelope-body">
-                            <Icon name="layers" size={70} />
-                            <span>{receipt.pack?.title || "THE ARCHIVE"}</span>
-                          </span>
-                          <span className="pack-tear-light" />
-                          <span className="pack-tear-strip">
-                            <b>DEAD</b>
-                            <b>LOCK</b>
-                            <b>CON</b>
-                            <b>TRACTS</b>
-                          </span>
-                        </>
+                        <PackSleeve />
                       )}
                     </span>
                   </span>
@@ -562,7 +748,8 @@ export default function PackReveal({
 
             <div
               className={results ? "pack-deck pack-reveal-results" : "pack-deck"}
-              data-pentagon={receipt.items.length === 5}
+              data-pentagon={receipt.items.length === 5 && !(room && results)}
+              data-trio={receipt.items.length <= 3 && !mixed}
               data-occupied={!!flight}
               data-dense={receipt.items.length > 6}
               data-mixed={mixed}
@@ -595,7 +782,8 @@ export default function PackReveal({
                     className="pack-card-seat"
                     data-active={!!itemFlight}
                     data-wide={wideCard(item.card)}
-                    data-highlight={item.id === highlight && !reduced}
+                    data-highlight={item.id === highlight}
+                    data-fast={itemFlight ? fast : undefined}
                     ref={(node) => {
                       if (node) seats.current.set(item.id, node)
                       else seats.current.delete(item.id)
@@ -652,7 +840,23 @@ export default function PackReveal({
                             reduced={reduced}
                             preloadArtwork
                             disabled={!!flight && !itemFlight}
-                            actionLabel={label}
+                            actionLabel={
+                              room && faceUp && !itemFlight
+                                ? label +
+                                  " · " +
+                                  item.card.title +
+                                  " · " +
+                                  item.card.rank +
+                                  " · " +
+                                  (item.duplicate
+                                    ? ru
+                                      ? "Дубль"
+                                      : "Duplicate"
+                                    : ru
+                                      ? "Новая"
+                                      : "New")
+                                : label
+                            }
                             onFlip={() => {
                               if (itemFlight) void returnCard()
                               else inspect(item.id)
@@ -661,6 +865,7 @@ export default function PackReveal({
                               itemFlight ? (direction) => void returnCard(direction) : undefined
                             }
                             edgeMark={
+                              !room &&
                               itemFlight?.first &&
                               (itemFlight.phase === "revealing" ||
                                 itemFlight.phase === "inspect") && (
@@ -687,13 +892,78 @@ export default function PackReveal({
                         </span>
                       )}
                     </div>
+                    {results && room && (
+                      <span className="ritual-caption" data-copy={item.duplicate}>
+                        <b>{item.card.rank}</b>{" "}
+                        {item.duplicate ? (ru ? "Дубль" : "Copy") : ru ? "Новая" : "New"}
+                      </span>
+                    )}
                   </article>
                 )
               })}
             </div>
+            {room && results && (
+              <div className="ritual-controls ritual-result-actions" inert={!!flight}>
+                <button type="button" onClick={() => leave()}>
+                  {ru ? "К конвертам" : "Back to packs"}
+                </button>
+                {onDuplicates && newCount < receipt.items.length && (
+                  <button type="button" onClick={() => leave(onDuplicates)}>
+                    {ru ? "К дубликатам" : "View duplicates"}
+                  </button>
+                )}
+                <PackShare receipt={receipt} />
+                <button
+                  type="button"
+                  className="archive-primary"
+                  onClick={() => leave(room.collection)}
+                >
+                  {ru ? "В коллекцию" : "My collection"}
+                </button>
+                <NextPack close={() => leave()} />
+              </div>
+            )}
           </div>
         )}
       </dialog>
     </>
+  )
+}
+
+// Offers update independently (e.g. the Souls offer arrives after a fast reveal).
+// Keep the existing confirmation and entitlement checks on their original buttons.
+function NextPack({ close }: { close: () => void }) {
+  const { language } = useLanguage()
+  const ref = useRef<HTMLButtonElement>(null)
+  const [next, setNext] = useState<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    const page = ref.current?.closest(".archive-page")
+    if (!page) return
+    const sync = () =>
+      setNext(page.querySelector<HTMLButtonElement>("[data-next-pack]:not(:disabled)"))
+    const watcher = new MutationObserver(sync)
+    watcher.observe(page, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["disabled", "data-next-pack"],
+    })
+    sync()
+    return () => watcher.disconnect()
+  }, [])
+  return (
+    <button
+      type="button"
+      ref={ref}
+      hidden={!next}
+      onClick={() => {
+        if (!next?.isConnected || next.disabled) return
+        close()
+        next.focus()
+        next.scrollIntoView?.({ block: "center" })
+        next.click()
+      }}
+    >
+      {language === "ru" ? "Следующий конверт" : "Next pack"}
+    </button>
   )
 }

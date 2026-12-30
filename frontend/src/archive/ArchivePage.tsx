@@ -6,6 +6,7 @@ import CardPreview from "./CardPreview"
 import CardStudio, { CardStatus } from "./CardStudio"
 import CollectionPage from "./CollectionPage"
 import CatalogPage from "./CatalogPage"
+import { PackRoom } from "./opening"
 import DailyPack from "./DailyPack"
 import GiftPacks from "./GiftPacks"
 import SoulsEnvelope from "../souls/SoulsEnvelope"
@@ -54,7 +55,7 @@ export default function ArchivePage({
   }
   return (
     <section className="archive-page ritual-collection" data-view={view}>
-      <header className="archive-heading">
+      <header className={view === "packs" ? "sr-only" : "archive-heading"}>
         <div>
           <small>DEADLOCK CONTRACTS / {ru ? "КОЛЛЕКЦИЯ" : "COLLECTION"}</small>
           <h1>
@@ -116,7 +117,7 @@ export default function ArchivePage({
         </button>
       </nav>
       {view === "packs" && (
-        <>
+        <PackRoom.Provider value={{ account, collection: () => navigate("collection") }}>
           <DailyPack
             key={account}
             accountKey={account}
@@ -145,7 +146,7 @@ export default function ArchivePage({
               onOpened={changed}
             />
           )}
-        </>
+        </PackRoom.Provider>
       )}
       {view !== "packs" && !meta.data && (
         <p role={meta.error ? "alert" : "status"}>

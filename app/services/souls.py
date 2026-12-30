@@ -219,6 +219,7 @@ def purchase(db, user_id, payload):
     entry = add_entry(db, user_id, "ENVELOPE", operation.id, -price, policy.policy_version, net=net,
                       data={"pack_version_id": version.id})
     return finish_receipt(db, operation, entry, items=items, pack=pack | {"price": price},
+                          collection=packs.collection_snapshot(db, operation, items),
                           claim_day=day.isoformat(), next_reset_at=reset)
 
 

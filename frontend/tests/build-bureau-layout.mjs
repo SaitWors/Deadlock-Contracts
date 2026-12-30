@@ -42,6 +42,12 @@ const inlineMasks = new Map(
       .map(async (name) => [name, (await fs.readFile(path.join(assets, name))).toString("base64")]),
   ),
 )
+// The scene reuses the public Bureau poster from the nested ritual directory.
+const poster = "ritual/bureau-atmosphere.avif"
+css = css.replaceAll(
+  `/static/assets/${poster}`,
+  `data:image/avif;base64,${await fs.readFile(path.join(assets, poster), "base64")}`,
+)
 const referenced = new Set()
 css = css.replace(
   /url\((['"]?)(?:\/(?:static\/)?assets\/|\.\/)?([^)'"/]+)\1\)/g,

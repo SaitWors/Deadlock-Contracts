@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -26,6 +27,7 @@ from .services import owner_rewards
 from .services.archive import lock_user
 from .services.auth import require_csrf, require_user
 from .services.retired_economy import retired_player_feature
+from .services.soul_extraction import PACK_SOURCES
 from .winter_models import WINTER_PACK_KIND, WINTER_SEASON
 
 
@@ -64,6 +66,7 @@ class RequestKey(Strict):
 class DailyPackClaim(Strict):
     idempotency_key: UUID
     scope: Literal["REAL"] = "REAL"
+    claim_day: date | None = None
 
 
 class OwnerCardGrant(Strict):
@@ -198,7 +201,7 @@ def build_router(require_permission, effective_role, require_reward_owner, can_m
     def claim_daily_pack(payload: DailyPackClaim, response: Response,
                          user: User = Depends(require_user), db: Session = Depends(get_db)):
         no_store(response)
-        return service.claim_daily_pack(db, user.id, payload.idempotency_key, payload.scope)
+        return service.claim_daily_pack(db, user.id, payload.idempotency_key, payload.scope, claim_day=payload.claim_day)
 
     @router.get("/archive/gift-packs")
     def gift_packs(response: Response, user: User = Depends(require_user), db: Session = Depends(get_db)):
@@ -284,6 +287,19 @@ def build_router(require_permission, effective_role, require_reward_owner, can_m
         total = db.scalar(select(func.count()).select_from(statement.subquery()))
         rows = db.scalars(statement.order_by(ArchiveOperation.created_at.desc(), ArchiveOperation.id).offset(offset).limit(10)).all()
         return {"items": [service.receipt_payload(row) for row in rows], "total": total}
+
+    @router.get("/archive/openings/{operation_id}")
+    def opening(operation_id: UUID, response: Response, scope: EconomyScope = "REAL",
+                user: User = Depends(require_user), db: Session = Depends(get_db)):
+        """Recover the immutable draw without consuming another entitlement or creating a replay alias."""
+        no_store(response)
+        operation = db.scalar(select(ArchiveOperation).where(
+            ArchiveOperation.id == str(operation_id), ArchiveOperation.user_id == user.id,
+            ArchiveOperation.scope == scope, ArchiveOperation.kind.in_(PACK_SOURCES),
+        ))
+        if not operation or not operation.result.get("items"):
+            raise HTTPException(404, "Открытие не найдено / Opening not found")
+        return {"operation": service.receipt_payload(operation)}
 
     @router.get("/archive/requests/{request_key}")
     def request_result(request_key: UUID, response: Response, user: User = Depends(require_user), db: Session = Depends(get_db)):

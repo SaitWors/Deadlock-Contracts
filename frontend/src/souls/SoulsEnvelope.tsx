@@ -105,8 +105,8 @@ export default function SoulsEnvelope({
   const statusCopy =
     status?.reason === "DAILY_REQUIRED"
       ? ru
-        ? "Сначала получи бесплатный конверт."
-        : "Claim the free envelope first."
+        ? `Сначала получи бесплатный конверт. Ещё один можно взять за ${status.price.toLocaleString(locale)} душ.`
+        : `Claim the free envelope first. Get one more for ${status.price.toLocaleString(locale)} Souls.`
       : status?.reason === "INSUFFICIENT"
         ? ru
           ? "Недостаточно душ."
@@ -132,6 +132,7 @@ export default function SoulsEnvelope({
       <div className="archive-actions">
         {status?.available && !receipt && (
           <button
+            data-next-pack=""
             className="archive-primary souls-balance"
             disabled={busy}
             onClick={() => setConfirmation(status)}

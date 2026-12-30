@@ -71,6 +71,7 @@ export default function GiftPacks({
           </p>
           <button
             type="button"
+            data-next-pack=""
             className="archive-primary"
             disabled={!gift.active || transaction.busy || !!transaction.pending}
             onClick={() =>
