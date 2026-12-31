@@ -1,12 +1,16 @@
-export async function prepareImage(file: File): Promise<string> {
-  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 8_000_000)
-    throw new Error("PNG / JPEG / WebP, ≤ 8 MB")
-  const source = await new Promise<string>((resolve, reject) => {
+export function imageDataUrl(file: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
     reader.onerror = () => reject(new Error("Image read failed"))
     reader.readAsDataURL(file)
   })
+}
+
+export async function prepareImage(file: File): Promise<string> {
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 8_000_000)
+    throw new Error("PNG / JPEG / WebP, ≤ 8 MB")
+  const source = await imageDataUrl(file)
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image()
     image.onload = () => resolve(image)

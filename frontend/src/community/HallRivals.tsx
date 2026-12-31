@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import Icon from "../icons/Icon"
+import { imageDataUrl } from "../image-upload"
 import { cover, inscription, type BoardCopy, type Place, type Standing } from "./hall"
 import { hallPrint } from "./hall-print"
 
@@ -122,7 +123,6 @@ function Share({
   const [shareError, setShareError] = useState(false)
   useEffect(() => {
     let active = true
-    let url: string | undefined
     const date = new Date(generated).toLocaleDateString(locale, {
       timeZone: "UTC",
       day: "numeric",
@@ -143,9 +143,11 @@ function Share({
       title: inscription(player, ru),
       avatar: player.avatar_url,
     })
-      .then((blob) => {
+      .then(async (blob) => {
         if (!active) return
-        url = URL.createObjectURL(blob)
+        // The site's img-src policy permits data images, but blocks blob URLs.
+        const url = await imageDataUrl(blob)
+        if (!active) return
         setPrint({
           url,
           file: new File([blob], "deadlock-contracts-" + scope + ".png", { type: "image/png" }),
@@ -156,7 +158,6 @@ function Share({
       })
     return () => {
       active = false
-      if (url) URL.revokeObjectURL(url)
     }
   }, [player, generated, scope, total, ru, locale])
   return (

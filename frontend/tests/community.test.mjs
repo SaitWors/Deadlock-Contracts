@@ -446,7 +446,7 @@ test("the hall presents each leader once and distinguishes ranked XP and all-tim
           row(1, "First operative", 5080),
           row(2, "Second operative", 240),
           row(3, "Third", 150),
-          row(4, "Fourth", 100),
+          { ...row(4, "Fourth", 100), avatar_url: "/fourth.png" },
         ],
         total: 4,
         generated_at: "2026-11-13T12:00:00Z",
@@ -460,6 +460,7 @@ test("the hall presents each leader once and distinguishes ranked XP and all-tim
   })
   assert.equal(doc.querySelectorAll(".hall-honours li").length, 3)
   assert.equal(doc.querySelectorAll(".leaderboard-table tbody tr").length, 1)
+  assert.equal(doc.querySelector(".leaderboard-table img").getAttribute("loading"), "lazy")
   assert.match(doc.querySelector(".leaderboard-table tbody").textContent, /Fourth/)
   assert.equal(doc.querySelectorAll('a[href="/u/agent-1"]').length, 1)
   assert.equal(doc.querySelector(".hall-compare"), null)
@@ -563,6 +564,54 @@ test("a sole leader has a real portrait fallback and no fabricated records or co
   await api.act(async () => root.unmount())
 })
 
+test("the rank print previews and downloads a PNG allowed by the site's img-src policy", async () => {
+  const me = row(1, "Leader", 800)
+  const { doc, w, api } = runtime(async (url) => {
+    if (!String(url).startsWith("/api/leaderboard")) return { ok: false }
+    return response({
+      rows: [me],
+      total: 1,
+      generated_at: "2026-11-13T12:00:00Z",
+      me: { row: me, reason: null },
+    })
+  }, "en")
+  w.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  w.HTMLCanvasElement.prototype.getContext = () => ({
+    fillRect() {},
+    fillText() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    measureText: () => ({ width: 20 }),
+  })
+  let done
+  const read = new Promise((resolve) => {
+    done = resolve
+  })
+  w.FileReader = class extends w.FileReader {
+    readAsDataURL(blob) {
+      this.addEventListener("loadend", () => done())
+      super.readAsDataURL(blob)
+    }
+  }
+  w.HTMLCanvasElement.prototype.toBlob = function (callback, type) {
+    assert.deepEqual([this.width, this.height, type], [1280, 680, "image/png"])
+    callback(new w.Blob(["PNG"], { type }))
+  }
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "leaderboard", { authenticated: true })
+  })
+  await api.act(async () => button(doc, "Share").click())
+  await api.act(async () => {
+    await read
+  })
+  const preview = doc.querySelector("dialog img")
+  assert.match(preview.src, /^data:image\/png;base64,/)
+  assert.equal(doc.querySelector("dialog [download]").href, preview.src)
+  await api.act(async () => root.unmount())
+})
+
 test("a scoreless player gets a scope-specific way in, without fake places", async () => {
   const { doc, api } = runtime(
     async () =>
@@ -577,6 +626,7 @@ test("a scoreless player gets a scope-specific way in, without fake places", asy
   assert.match(doc.querySelector(".hall-entry").textContent, /hard or extreme/)
   assert.equal(doc.querySelector(".hall-honours, .hall-me, .leaderboard-table"), null)
   assert.equal(doc.querySelector(".hall-entry a").getAttribute("href"), "#quests")
+  assert.ok(doc.querySelector('.hall-empty[role="status"]'))
   await api.act(async () => root.unmount())
 })
 

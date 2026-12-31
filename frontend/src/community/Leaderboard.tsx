@@ -164,6 +164,7 @@ function Register({
                   style={{ "--folio-accent": row.appearance?.accent } as CSSProperties}
                 >
                   <PortraitFrame
+                    lazy
                     name={row.display_name}
                     src={row.avatar_url}
                     appearance={row.appearance}
@@ -301,7 +302,7 @@ export default function Leaderboard({ authenticated = false, onProfile, info }: 
           {leaders.length > 0 ? (
             <Honours rows={leaders} actions={actions} />
           ) : (
-            <div className="hall-empty">
+            <div className="hall-empty" role="status">
               <Icon name="trophy" size={36} />
               <h2>
                 {scope === "today"

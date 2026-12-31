@@ -8,11 +8,13 @@ export default function PortraitFrame({
   name,
   src,
   appearance = standard,
+  lazy = false,
   children,
 }: {
   name: string
   src?: string | null
   appearance?: ProfileDesign
+  lazy?: boolean
   children?: ReactNode
 }) {
   const { frame, shape } = appearance
@@ -21,7 +23,13 @@ export default function PortraitFrame({
   return (
     <span className="profile-portrait" data-shape={shape} data-frame={frame} aria-hidden="true">
       {src && src !== broken ? (
-        <img className="dossier-avatar" alt="" src={src} onError={() => setBroken(src)} />
+        <img
+          className="dossier-avatar"
+          alt=""
+          src={src}
+          loading={lazy ? "lazy" : undefined}
+          onError={() => setBroken(src)}
+        />
       ) : (
         <span className="dossier-avatar dossier-avatar-fallback">
           {initial || <Icon name="user-round" />}
