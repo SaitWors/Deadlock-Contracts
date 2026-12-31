@@ -1,0 +1,23 @@
+.profile-portrait {
+  display:block;position:relative;
+  width:var(--portrait);
+  aspect-ratio:1;
+  background:var(--ns-surface);
+  color:var(--ns-accent);
+  margin-top:calc(var(--portrait) * -.62);
+  border:5px solid var(--ns-surface);
+  outline:2px solid var(--folio-accent);
+  box-shadow:0 0 0 5px var(--ns-surface);
+}
+.profile-portrait[data-shape=circle] {border-radius:50%}
+.profile-portrait[data-shape=arch] {border-radius:50% 50% 2px 2px}
+.profile-portrait[data-frame=none] {outline:0;box-shadow:none}
+.profile-portrait[data-frame=double] {outline-style:double;outline-width:5px}
+.profile-portrait .dossier-avatar { width:100%;height:100%;object-fit:cover;border-radius:inherit; }
+.dossier-avatar-fallback {
+  display:grid;
+  place-items:center;
+  background:var(--ns-deep);
+  font: 500 calc(var(--portrait) * .55)/1 var(--font-display);
+}
+.portrait-ornament {position:absolute;width:136%;height:136%;inset:-18%;pointer-events:none}

@@ -30,7 +30,6 @@ import { useFoundationBanner } from "./foundation/banner"
 import { trackFoundationEvent } from "./foundation/analytics"
 import ContractSelectionList from "./ContractSelectionList"
 import ModeSelector, { MATCH_MODES as MODES } from "./ModeSelector"
-import Leaderboard from "./community/Leaderboard"
 
 import Bureaus from "./community/Bureaus"
 import ContractSigning from "./ContractSigning"
@@ -60,6 +59,7 @@ import {
 } from "./i18n"
 
 const Journey = lazy(() => import("./journey/Journey"))
+const Leaderboard = lazy(() => import("./community/Leaderboard"))
 const ArchivePage = lazy(() => import("./archive/ArchivePage"))
 const ProfileStudio = lazy(() => import("./ProfileStudio"))
 const SoulWallet = lazy(() => import("./souls/SoulWallet"))
@@ -2780,7 +2780,15 @@ export default function Dashboard({ initialSession }: { initialSession: SessionP
             </Suspense>
           )}
           {tab === "leaderboard" && (
-            <Leaderboard authenticated onProfile={() => setTab("profile")} />
+            <Suspense
+              fallback={
+                <p role="status">
+                  {language === "ru" ? "Загружаем рейтинг…" : "Loading the standings…"}
+                </p>
+              }
+            >
+              <Leaderboard authenticated onProfile={() => setTab("profile")} />
+            </Suspense>
           )}
           {tab === "hero-votes" && (
             <Suspense

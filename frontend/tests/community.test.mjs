@@ -438,12 +438,17 @@ test("leaderboard errors can be retried and private players get a settings actio
   await api.act(async () => root.unmount())
 })
 
-test("leaderboard is table-first, distinguishes ranked XP and keeps all-time counts clear across scopes", async () => {
+test("the hall presents each leader once and distinguishes ranked XP and all-time counts across scopes", async () => {
   const { doc, api } = runtime(
     async () =>
       response({
-        rows: [row(1, "First operative", 5080), row(2, "Second operative", 240)],
-        total: 2,
+        rows: [
+          row(1, "First operative", 5080),
+          row(2, "Second operative", 240),
+          row(3, "Third", 150),
+          row(4, "Fourth", 100),
+        ],
+        total: 4,
         generated_at: "2026-11-13T12:00:00Z",
         reset_at: "2026-11-14T00:00:00Z",
       }),
@@ -453,11 +458,13 @@ test("leaderboard is table-first, distinguishes ranked XP and keeps all-time cou
   await api.act(async () => {
     root = api.mount(doc.getElementById("mount"), "leaderboard", {})
   })
-  assert.equal(doc.querySelectorAll(".leaderboard-table tbody tr").length, 2)
+  assert.equal(doc.querySelectorAll(".hall-honours li").length, 3)
+  assert.equal(doc.querySelectorAll(".leaderboard-table tbody tr").length, 1)
+  assert.match(doc.querySelector(".leaderboard-table tbody").textContent, /Fourth/)
   assert.equal(doc.querySelectorAll('a[href="/u/agent-1"]').length, 1)
-  assert.equal(doc.querySelector(".leaderboard-podium"), null)
+  assert.equal(doc.querySelector(".hall-compare"), null)
   assert.match(doc.querySelector("thead").textContent, /Leaderboard XP/)
-  assert.match(doc.querySelector("caption").textContent, /Showing 2 of 2/)
+  assert.match(doc.querySelector(".hall-byline").textContent, /Players · 4/)
   assert.match(
     doc.querySelector(".leaderboard-scoring").textContent,
     /Total experience in a profile may differ/,
@@ -471,6 +478,105 @@ test("leaderboard is table-first, distinguishes ranked XP and keeps all-time cou
   assert.match(doc.querySelector("thead").textContent, /Points/)
   assert.match(doc.querySelector(".leaderboard-scoring").textContent, /Rare case: 1 point/)
   assert.equal(doc.querySelector(".leaderboard-scoring time"), null)
+  await api.act(async () => root.unmount())
+})
+
+test("the viewer can find a distant place, inspect a tie and read only their own record", async () => {
+  const leaders = [row(1, "Top", 909), row(2, "Two", 800), row(3, "Three", 701)]
+  const me = row(56, "Viewer", 50)
+  const above = row(55, "Rival", 50)
+  const calls = []
+  const { doc, w, api } = runtime(async (url) => {
+    const offset = Number(new URL(url, "https://qa.invalid").searchParams.get("offset"))
+    calls.push(offset)
+    return response({
+      rows: offset ? [above, me] : leaders,
+      leaders,
+      total: 56,
+      offset,
+      generated_at: "2026-11-13T12:00:00Z",
+      me: {
+        row: me,
+        above,
+        to_pass: 1,
+        milestone: { rank: 10, score: 103, to_pass: 54 },
+        best_observed: { rank: 17, observed_at: "2026-11-01T10:00:00Z" },
+      },
+    })
+  }, "en")
+  w.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "leaderboard", { authenticated: true })
+  })
+  const goal = doc.querySelector(".hall-me")
+  assert.match(goal.textContent, /Rival.*\+1 XP/)
+  assert.match(goal.textContent, /Top 10.*\+54 XP/)
+  assert.match(goal.textContent, /Best recorded #17/)
+  assert.equal(goal.querySelector("progress").max, 51)
+  await api.act(async () => button(doc, "My page").click())
+  assert.deepEqual(calls, [0, 50])
+  assert.equal(doc.querySelectorAll(".hall-honours li").length, 3)
+  assert.match(doc.querySelector("tr.is-me").textContent, /Viewer/)
+  assert.equal(doc.querySelector("tr.is-me button"), null)
+  await api.act(async () => doc.querySelector('[aria-label="Compare with Rival"]').click())
+  assert.match(doc.querySelector("dialog[open]").textContent, /Level on score/)
+  assert.equal(doc.querySelector("dialog a").getAttribute("href"), "/u/agent-55")
+  assert.equal(calls.length, 2)
+  await api.act(async () => root.unmount())
+})
+
+test("a sole leader has a real portrait fallback and no fabricated records or competition", async () => {
+  const leader = {
+    ...row(1, "First", 17),
+    title: { ru: "Сыщик", en: "Detective" },
+    appearance: { frame: "double", shape: "arch", cover: "plain" },
+  }
+  const { doc, api } = runtime(
+    async () =>
+      response({
+        rows: [leader],
+        leaders: [leader],
+        total: 1,
+        generated_at: "2026-11-13T12:00:00Z",
+        me: { row: leader, reason: null },
+      }),
+    "en",
+  )
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "leaderboard", { authenticated: true })
+  })
+  assert.match(doc.querySelector(".hall-honours").textContent, /Detective/)
+  assert.equal(
+    doc.querySelector('.profile-portrait[data-frame="double"][data-shape="arch"]').textContent,
+    "F",
+  )
+  assert.equal(
+    doc.querySelector(".hall-scenery, .leaderboard-table, .hall-compare, progress"),
+    null,
+  )
+  assert.match(doc.querySelector(".hall-me").textContent, /You lead/)
+  assert.doesNotMatch(doc.body.textContent, /Best recorded|Lead over/)
+  await api.act(async () => root.unmount())
+})
+
+test("a scoreless player gets a scope-specific way in, without fake places", async () => {
+  const { doc, api } = runtime(
+    async () =>
+      response({ rows: [], leaders: [], total: 0, me: { row: null, reason: "NO_SCORE" } }),
+    "en",
+  )
+  let root
+  await api.act(async () => {
+    root = api.mount(doc.getElementById("mount"), "leaderboard", { authenticated: true })
+  })
+  await api.act(async () => button(doc, "Mastery").click())
+  assert.match(doc.querySelector(".hall-entry").textContent, /hard or extreme/)
+  assert.equal(doc.querySelector(".hall-honours, .hall-me, .leaderboard-table"), null)
+  assert.equal(doc.querySelector(".hall-entry a").getAttribute("href"), "#quests")
   await api.act(async () => root.unmount())
 })
 

@@ -28,6 +28,9 @@ LIMITS = {
     # icons stay in the ordinary budget, as do the entry and total asset caps.
     "javascript_journey_lazy": 46_000,
     "css_journey_lazy": 15_000,
+    # Hall of Fame must not load on the home screen or with the dashboard.
+    "javascript_hall_lazy": 20_000,
+    "css_hall_lazy": 9_500,
     "javascript_shared": 855_000,
     "javascript_souls": 31_000,
     "javascript_relay_scheduler": 10_000,
@@ -42,7 +45,9 @@ LIMITS = {
     # Night Post adds one 83.6 KB print and ~24 KB of archive-only code, styles
     # and engraving. Keep the entry limits and cap the print separately.
     "night_post_cover": 85_000,
-    "assets_total": 3_215_000,
+    # The replaced standings used the last ~12 KB of headroom. Allow 6 KB
+    # more for the on-demand hall, including the locally rendered PNG export.
+    "assets_total": 3_221_000,
 }
 IMAGE_SUFFIXES = {".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"}
 SOULS_LAZY_ENTRIES = ("SoulWallet", "SoulsAdmin", "ExtractDialog", "SoulShatter")
@@ -168,6 +173,7 @@ def main() -> int:
         winter_js, winter_css = lazy_size(dist, entry, WINTER_LAZY_ENTRIES, "Winter Ritual")
         profile_js, profile_css = lazy_size(dist, entry, PROFILE_LAZY_ENTRIES, "profile")
         journey_js, journey_css = lazy_size(dist, entry, JOURNEY_LAZY_ENTRIES, "Journey")
+        hall_js, hall_css = lazy_size(dist, entry, ("src/community/Leaderboard.tsx",), "Hall of Fame")
     except (KeyError, OSError, TypeError, ValueError) as error:
         print(f"[frontend-budget] {error}", file=sys.stderr)
         return 2
@@ -179,7 +185,7 @@ def main() -> int:
     # Seasonal screens and artwork have their own lazy limits. Budget the measured
     # 7.8 kB of shared entry, editor and archive integration separately as well.
     # Initial JavaScript, ordinary CSS and the complete asset limit stay unchanged.
-    ordinary_js = javascript_total - winter_js - profile_js - journey_js
+    ordinary_js = javascript_total - winter_js - profile_js - journey_js - hall_js
     shared_js = ordinary_js - relay_scheduler - relay_community - souls_javascript
     integration = max(0, ordinary_js - LIMITS["javascript_total"],
                       shared_js - LIMITS["javascript_shared"]) if winter_js else 0
@@ -195,7 +201,9 @@ def main() -> int:
         "initial_javascript": initial_javascript,
         "javascript_journey_lazy": journey_js,
         "css_journey_lazy": journey_css,
-        "css_total": css_total - winter_css - profile_css - journey_css,
+        "javascript_hall_lazy": hall_js,
+        "css_hall_lazy": hall_css,
+        "css_total": css_total - winter_css - profile_css - journey_css - hall_css,
         "css_winter_lazy": winter_css,
         "css_profile_lazy": profile_css,
         "largest_image": largest_image,

@@ -595,24 +595,15 @@ export default function Landing() {
           <PublicContent copy={copy} />
         )}
         {page === "leaderboards" && (
-          <>
-            <PublicContent copy={copy ? { ...copy, sections: [] } : null} />
-            <div className="ritual-container ritual-ranking">
-              <Suspense
-                fallback={
-                  <p role="status">{ru ? "Загружаем рейтинг…" : "Loading the leaderboard…"}</p>
-                }
-              >
-                <Leaderboard />
-              </Suspense>
-            </div>
-            <PublicContent
-              copy={copy}
-              heading={false}
-              compact
-              summary={ru ? "Как считается рейтинг" : "How standings work"}
-            />
-          </>
+          <div className="ritual-container ritual-ranking">
+            <Suspense
+              fallback={
+                <p role="status">{ru ? "Загружаем рейтинг…" : "Loading the leaderboard…"}</p>
+              }
+            >
+              <Leaderboard info={copy} />
+            </Suspense>
+          </div>
         )}
         {page === "how" && (
           <Suspense fallback={<PublicContent copy={copy} />}>

@@ -122,7 +122,7 @@ from .services.archive_seed import seed_archive_cards
 from .services.totp import verify_totp
 from .services.progression import user_progression
 from .services.adaptive_profile import build_adaptive_profile
-from .services.leaderboard import TRUSTED_REWARD_SOURCES, public_leaderboard as build_public_leaderboard
+from .services.leaderboard import LeaderboardScope, TRUSTED_REWARD_SOURCES, public_leaderboard as build_public_leaderboard
 from .services.localization import error_metadata, request_language
 from .services.permissions import permissions_for_role, role_has_permission
 from .services.public_badges import PUBLIC_BADGES, stored_public_badges
@@ -2315,14 +2315,17 @@ def update_public_profile(payload: PublicProfileUpdateRequest, user: User = Depe
 @app.get("/api/public/leaderboard")
 def public_leaderboard_api(
     response: Response,
-    scope: Literal["all_time", "today", "rare", "mastery"] = "all_time",
+    scope: LeaderboardScope = "all_time",
     limit: int = 20,
+    offset: int = 0,
     db: Session = Depends(get_db),
 ) -> dict:
     if not 1 <= limit <= 100:
         raise HTTPException(422, "limit must be between 1 and 100")
+    if offset < 0:
+        raise HTTPException(422, "offset must be non-negative")
     response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=120"
-    return build_public_leaderboard(db, scope, limit=limit)
+    return build_public_leaderboard(db, scope, limit=limit, offset=offset)
 
 
 def _published_profile(db: Session, slug: str, *, artwork: bool = False) -> tuple[PublicProfile, User] | None:
