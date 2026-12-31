@@ -1,107 +1,157 @@
-html[data-theme] .leaderboard-page > h2 {
-  margin: 0 0 1.25rem;
-  font: 600 1.25rem/1.4 var(--font-display);
+/* The three citations share one spread. Only the portraits use player colours. */
+.ritual-ranking { padding-top:clamp(22px,3vw,48px) }
+.leaderboard-page { container:hall / inline-size; font-variant-numeric:tabular-nums }
+.hall-heading,.hall-byline,.hall-me,.hall-entry,.hall-notes,.hall-sheet header,.hall-pages {
+ display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap
 }
-
-html[data-theme] .leaderboard-page .community-tabs {
-  flex-wrap: wrap;
-  gap: .5rem;
+html[data-theme] .leaderboard-page .hall-heading h1 {
+ margin:0; font:400 clamp(32px,4.7cqw,60px)/1.1 var(--font-poster); scroll-margin-top:110px
 }
-
-html[data-theme] .leaderboard-page .community-tabs button {
-  min-height: 44px;
+html[data-theme] .hall-heading .community-tabs { margin:0; padding:0; border-top:0; gap:0 }
+html[data-theme] .hall-heading .community-tabs button { font-size:14px; border-radius:0; padding:10px 14px }
+html[data-theme] .hall-heading .community-tabs [aria-pressed=true] {
+ box-shadow:inset 0 -3px var(--ns-accent); background:transparent; color:var(--ns-text)
 }
-
-.leaderboard-scoring {
-  max-width: 48rem;
-  min-height: 2.75rem;
+.hall-byline { margin:14px 0 22px; color:var(--ns-muted); gap:6px; font-size:13px }
+.hall-byline .leaderboard-scoring,.hall-entry p { margin:0 }
+.hall-byline span { white-space:nowrap }
+.hall-honours {
+ display:grid; grid-template-columns:1.14fr 1fr; gap:4px; padding:0; margin:0;
+ list-style:none; color:#fff5da;
 }
-
-html[data-theme] .leaderboard-page .leaderboard-table caption {
-  background: var(--ns-surface);
-  color: var(--ns-muted);
-  border-color: var(--ns-line);
-  padding: 1rem 1.25rem;
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: .75rem;
+.hall-honours li {
+ --metal:#dce7eb; --portrait:clamp(48px,5.2cqw,70px); display:grid;
+ position:relative; isolation:isolate; min-width:0; background:var(--hall-ink,#1b2826);
 }
-
-.leaderboard-table caption > span {
-  display: block;
-  margin-top: .25rem;
-  font-weight: 400;
+.hall-honours [data-place="3"] { --metal:#f3b284 }
+.hall-honours [data-place="1"] { grid-row:span 2; --metal:#ffdc91; --portrait:clamp(104px,11cqw,152px) }
+.hall-honours[data-count="1"] { grid-template-columns:1fr }
+.hall-honours[data-count="2"] li { grid-row:span 2 }
+.hall-scenery,.hall-honours li::after {
+ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; z-index:-1
 }
-
-html[data-theme] .leaderboard-page .leaderboard-table th.leaderboard-extra {
-  width: 8.25rem;
+.hall-honours li::after {
+ content:""; background:linear-gradient(100deg,#030f0ed4,#08130fb5 44%,#040c0be0);
+ border-top:2px solid var(--metal)
 }
-
-html[data-theme] .leaderboard-page .leaderboard-table th:first-child {
-  width: 6.25rem;
+.hall-honours li:first-child::after {
+ background:linear-gradient(20deg,#071210f7,#081611ab 68%,#12151796);
 }
-
-.leaderboard-place {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.hall-dossier {
+ display:grid; align-items:center; grid-template-columns:auto auto minmax(0,1fr) auto;
+ gap:clamp(14px,1.8cqw,28px); padding:22px; color:inherit; text-decoration:none; min-height:134px;
 }
-
-.leaderboard-place svg { color: var(--ns-accent); flex: none; }
-
-.leaderboard-state {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  min-height: 14rem;
-  padding: 1.5rem;
-  border: 1px solid var(--ns-line);
-  border-radius: var(--ns-small);
-  background: var(--ns-surface);
-  color: var(--ns-muted);
+.hall-rank { display:flex; align-items:center; gap:9px; color:var(--metal); font:italic 600 32px Georgia,serif }
+.hall-honours .profile-portrait,.hall-player .profile-portrait {
+ margin:0; flex:none; border:2px solid #14221e; box-shadow:none; color:var(--folio-accent,var(--metal)); outline-color:currentColor
 }
-
-html[data-theme] .leaderboard-state h2 {
-  margin: .875rem 0 .5rem;
-  color: var(--ns-text);
-  font: 600 1.125rem/1.5 var(--font-body);
+.hall-signature,.hall-tally { display:grid; gap:4px; line-height:1.25; min-width:0; font-size:12px }
+.hall-signature bdi,.hall-player :is(small,bdi),.hall-title,.hall-mine b {
+ display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden
 }
-
-.leaderboard-state p {
-  max-width: 42rem;
-  margin: 0 0 1rem;
-  font: 400 .875rem/1.7 var(--font-body);
+.hall-signature bdi { font-size:clamp(17px,1.75cqw,23px); font-weight:700; letter-spacing:-.03em }
+.hall-level { font-size:11px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--metal) }
+.hall-title,.hall-tally span { color:#e4e6d9 }
+.hall-tally { text-align:right }
+.hall-tally strong { color:var(--metal); font:400 clamp(21px,2.1cqw,29px)/1.05 var(--font-display) }
+.hall-honours li:first-child .hall-dossier {
+ grid-template-columns:auto minmax(0,1fr); align-content:center; padding:52px 7% 32px; column-gap:9%; row-gap:18px
 }
-
-html[data-theme] .leaderboard-page .leaderboard-player b {
-  overflow-wrap: anywhere;
+.hall-honours li:first-child .profile-portrait { grid-row:span 2 }
+.hall-honours li:first-child .hall-rank { position:absolute; top:13px; left:5% }
+.hall-honours li:first-child .hall-signature { align-self:end }
+.hall-honours li:first-child bdi { font-size:clamp(26px,3cqw,42px) }
+.hall-honours li:first-child .hall-title { font-size:15px }
+.hall-honours li:first-child .hall-tally { text-align:left; align-self:start }
+.hall-honours li:first-child strong { font-size:clamp(28px,3cqw,42px) }
+.hall-dossier:hover bdi,.hall-player:hover bdi { text-decoration:underline; text-underline-offset:4px }
+.hall-compare {
+ display:inline-grid; place-items:center; width:44px; height:44px; color:var(--ns-muted); background:none; border:0
 }
+.hall-honours .hall-compare { position:absolute; right:0; top:2px; color:var(--metal) }
+.hall-honours li:has(.hall-compare) .hall-tally { padding-top:12px }
+.hall-honours li:first-child .hall-tally { padding-top:0 }
+.hall-compare:hover { color:var(--ns-text); background:var(--ns-elevated) }
+.hall-me,.hall-entry { gap:3%; padding:24px 0; border-bottom:1px solid var(--ns-line) }
+.hall-mine { display:flex; gap:15px; align-items:center; max-width:26% }
+.hall-mine div { min-width:0 }
+.hall-mine strong { color:var(--ns-accent); font:400 40px/1 var(--font-display); white-space:nowrap }
+.hall-chase { flex:1; min-width:220px }
+.hall-chase strong { color:var(--ns-accent); white-space:nowrap }
+.hall-chase a { text-underline-offset:3px; color:inherit }
+.hall-chase progress { margin:7px 0 }
+.hall-gaps { display:flex; flex-wrap:wrap; gap:0 16px; font-size:13px; color:var(--ns-muted) }
+.hall-entry h2 { margin:0 }
+.leaderboard-table,.hall-sheet table { text-align:left; width:100%; table-layout:fixed; border-collapse:collapse; margin-top:12px }
+.leaderboard-table :is(td,th),.hall-sheet :is(td,th) { border-bottom:1px solid var(--ns-line); padding:9px; text-align:right }
+.leaderboard-table thead th { color:var(--ns-muted); font:600 12px/1.35 var(--font-body) }
+.leaderboard-table thead th:first-child { width:56px }
+.leaderboard-table :is(th,td):first-child { color:var(--ns-muted); text-align:center }
+.leaderboard-table thead th:nth-child(2) { text-align:left }
+.leaderboard-table thead th:nth-child(3) { width:20% }
+.leaderboard-table thead th:nth-child(4) { width:18% }
+.leaderboard-table thead th:nth-child(5) { width:62px }
+.leaderboard-table .is-me { background:var(--ns-soft); color:var(--ns-accent) }
+.hall-score { font-size:18px; font-weight:700 }
+.hall-player { --portrait:36px; --metal:var(--ns-accent); display:flex; gap:16px; align-items:center; text-decoration:none; color:inherit; text-align:left }
+.hall-player>span:last-child { min-width:0 }
+.hall-player small { font-weight:400 }
+.hall-notes { margin-top:14px; color:var(--ns-muted); gap:0; font-size:13px; align-items:baseline }
+.hall-notes details { border:none; padding:0; max-width:68ch }
+.hall-notes summary { line-height:44px }
+.hall-notes button { display:flex; gap:8px; align-items:center; min-height:44px; background:none; color:inherit; border:0 }
+.hall-notes button:hover { color:var(--ns-text) }
+.hall-empty { text-align:center; padding:46px 16px; color:var(--ns-muted); background:var(--ns-soft) }
+.hall-empty h2 { margin-top:10px }
+.hall-pages { justify-content:center; margin-top:22px }
+.hall-sheet { margin:auto; width:min(92vw,580px); padding:20px; background:var(--ns-surface); color:var(--ns-text); border:1px solid var(--ns-line) }
+.hall-sheet::backdrop { background:#000b }
+.hall-sheet header,.hall-sheet table { margin-bottom:18px }
+.hall-sheet h2 { margin:0 }
+.hall-sheet img { width:100% }
+.hall-sheet tr th:first-child { width:40%; text-align:left }
+.hall-sheet thead bdi { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+.hall-sheet tbody th { color:var(--ns-muted); font-weight:400 }
 
-html[data-theme] .leaderboard-page .leaderboard-footnote {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .3rem;
-  line-height: 1.7;
+@container hall (max-width:970px) {
+ .hall-honours { grid-template-columns:1fr 1fr }
+ .hall-dossier { padding-inline:14px; gap:14px }
+ .hall-tally strong {font-size:20px}
+ .hall-honours li:first-child .hall-dossier { padding-inline:6% }
+ .hall-mine { max-width:30% }
 }
-
-.leaderboard-footnote button {
-  min-height: 44px;
-  padding: .5rem;
-  text-decoration: underline;
-  text-underline-offset: .2em;
+@container hall (max-width:800px) {
+ .hall-honours { grid-template-columns:1fr }
+ .hall-honours li:first-child .hall-dossier { padding:50px 7% 26px; row-gap:9px }
+ .hall-honours li:not(:first-child) .hall-dossier { min-height:106px; padding:15px 48px 15px 18px }
+ .hall-honours li:has(.hall-compare) .hall-tally { padding-top:0 }
+ .hall-honours li:not(:first-child) .hall-compare { top:50%; translate:0 -50% }
+ .hall-heading { gap:8px }
+ .hall-me,.hall-entry { gap:12px }
+ .hall-mine { max-width:60% }
+ .hall-chase { order:1; flex-basis:100% }
 }
-
-@media (max-width: 540px) {
-  html[data-theme] .leaderboard-page .leaderboard-table :is(th, td) {
-    padding: .875rem .625rem;
-  }
-  html[data-theme] .leaderboard-page .leaderboard-table th:first-child { width: 4rem; }
-  .leaderboard-place { gap: .25rem; }
-  html[data-theme] .leaderboard-page .leaderboard-table th:last-child { width: 6.5rem; }
-  html[data-theme] .leaderboard-page .leaderboard-table caption { padding: 1rem; }
-  .leaderboard-state { padding: 1.25rem; }
+@container hall (max-width:560px) {
+ html[data-theme] .hall-heading .community-tabs {display:grid; grid-template-columns:1fr 1fr; width:100%}
+ html[data-theme] .hall-heading .community-tabs button {padding:8px 4px; font-size:13px}
+ .hall-honours li:first-child { --portrait:clamp(68px,22cqw,100px) }
+ .hall-honours li:not(:first-child) .hall-dossier { grid-template-columns:auto auto minmax(0,1fr); padding:12px; row-gap:4px; min-height:88px }
+ .hall-honours li:not(:first-child) .hall-rank,.hall-honours li:not(:first-child) .profile-portrait { grid-row:span 2 }
+ .hall-honours li:not(:first-child) .hall-signature { display:flex; align-items:baseline; gap:6px; flex-wrap:wrap }
+ .hall-honours li:not(:first-child) .hall-title { width:100% }
+ .hall-honours li:not(:first-child):has(.hall-compare) .hall-dossier { padding-right:42px }
+ .hall-honours li:not(:first-child) .hall-tally { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+ .hall-honours .hall-rank { font-size:23px }
+ .hall-contracts { display:none }
+ .leaderboard-table thead th:first-child { width:32px }
+ .leaderboard-table thead th:nth-child(4) { width:24% }
+ .leaderboard-table thead th:nth-child(5) { width:44px }
+ .leaderboard-table :is(th,td) { padding:10px 2px }
+ .hall-score { font-size:15px }
+ .hall-player { --portrait:28px; gap:10px }
+ .hall-mine { max-width:100% }
+ .hall-pages { gap:6px }
+ .hall-sheet { padding:12px }
+ .hall-sheet tr th:nth-child(2) { width:23% }
+ .hall-sheet :is(th,td) { padding-inline:5px }
 }

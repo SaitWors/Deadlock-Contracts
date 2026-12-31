@@ -1,132 +1,286 @@
-import { useId, useState } from "react"
+import { useId, useRef, useState, type CSSProperties } from "react"
 import { useLanguage } from "../i18n"
-import { useResource } from "./api"
-import { PageHead } from "./Shared"
+import type { PublicCopy } from "../PublicContent"
 import Icon from "../icons/Icon"
+import { useResource } from "./api"
+import {
+  boardCopy,
+  cover,
+  inscription,
+  type Board,
+  type BoardCopy,
+  type Scope,
+  type Standing,
+} from "./hall"
+import { MyPlace, Comparison } from "./HallRivals"
+import PortraitFrame from "./PortraitFrame"
+import "./nightshift-community.css"
 import "./leaderboard-clarity.css"
 
-type Row = {
-  rank: number
-  slug: string
-  display_name: string
-  avatar_url: string | null
-  score: number
-  level: number
-  contracts_completed: number
-}
-type Board = {
-  scope: string
-  rows: Row[]
-  total: number
-  generated_at: string
-  reset_at: string | null
-  me?: { row: Row | null; reason: string | null }
-}
-export default function Leaderboard({
-  authenticated = false,
-  onProfile,
+const pageSize = 25
+const profile = (player: Standing) => "/u/" + encodeURIComponent(player.slug)
+type Actions = { copy: BoardCopy; mine?: Standing | null; compare: (other: Standing) => void }
+
+function Compare({
+  row,
+  actions: {
+    copy: { ru },
+    mine,
+    compare,
+  },
 }: {
-  authenticated?: boolean
-  onProfile?: () => void
+  row: Standing
+  actions: Actions
 }) {
+  if (!mine || row.slug === mine.slug) return null
+  const label = (ru ? "Сравнить с " : "Compare with ") + row.display_name
+  return (
+    <button
+      className="hall-compare"
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={() => compare(row)}
+    >
+      <Icon name="swords" size={18} />
+    </button>
+  )
+}
+
+function Honours({ rows, actions }: { rows: Standing[]; actions: Actions }) {
+  const {
+    copy: { ru, score, number },
+    mine,
+  } = actions
+  return (
+    <ol
+      className="hall-honours"
+      data-count={rows.length}
+      aria-label={ru ? "Лидеры зачёта" : "Leaders"}
+    >
+      {rows.map((row) => {
+        const art = cover(row)
+        const title = inscription(row, ru)
+        const style = row.appearance
+        return (
+          <li
+            key={row.slug}
+            data-place={row.rank}
+            style={{ "--folio-accent": style?.accent, "--hall-ink": style?.ink } as CSSProperties}
+          >
+            {art && (
+              <img
+                key={art}
+                className="hall-scenery"
+                alt=""
+                src={art}
+                style={{
+                  objectPosition: "50% " + (style?.position ?? 46) + "%",
+                  opacity: 1 - (style?.shade ?? 8) / 100,
+                }}
+                onError={(e) => {
+                  e.currentTarget.hidden = true
+                }}
+              />
+            )}
+            <a className="hall-dossier" href={profile(row)}>
+              <span className="hall-rank">
+                {row.rank === 1 && <Icon name="crown" size={20} />}
+                <span className="sr-only">{ru ? "Место " : "Rank "}</span>
+                {String(row.rank).padStart(2, "0")}
+              </span>
+              <PortraitFrame name={row.display_name} src={row.avatar_url} appearance={style} />
+              <span className="hall-signature">
+                <span className="hall-level">
+                  {ru ? "Ур." : "Lv."} {row.level}
+                  {mine?.slug === row.slug && (ru ? " · ВЫ" : " · YOU")}
+                </span>
+                <bdi title={row.display_name}>{row.display_name}</bdi>
+                {title && (
+                  <span className="hall-title" title={title}>
+                    {title}
+                  </span>
+                )}
+              </span>
+              <span className="hall-tally">
+                <strong>{score(row.score)}</strong>
+                <span>
+                  {ru ? "Контракты" : "Contracts"} · {number(row.contracts_completed)}
+                </span>
+              </span>
+            </a>
+            <Compare row={row} actions={actions} />
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function Register({
+  rows,
+  actions,
+  description,
+}: {
+  rows: Standing[]
+  actions: Actions
+  description: string
+}) {
+  const {
+    copy: { ru, label, number },
+    mine,
+  } = actions
+  return (
+    <table className="leaderboard-table" aria-describedby={description}>
+      <caption className="sr-only">
+        {ru ? "Контракты за всё время" : "Eligible contracts, all-time"}
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">#</th>
+          <th scope="col">{ru ? "Оперативник" : "Operative"}</th>
+          <th className="hall-contracts" scope="col">
+            {ru ? "Контракты" : "Contracts"}
+          </th>
+          <th scope="col">{label}</th>
+          {mine && (
+            <th scope="col">
+              <span className="sr-only">{ru ? "Сравнение" : "Compare"}</span>
+            </th>
+          )}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => {
+          const me = mine?.slug === row.slug
+          const title = inscription(row, ru)
+          return (
+            <tr key={row.slug} className={me ? "is-me" : undefined}>
+              <td>{String(row.rank).padStart(2, "0")}</td>
+              <th scope="row">
+                <a
+                  href={profile(row)}
+                  className="hall-player"
+                  style={{ "--folio-accent": row.appearance?.accent } as CSSProperties}
+                >
+                  <PortraitFrame
+                    lazy
+                    name={row.display_name}
+                    src={row.avatar_url}
+                    appearance={row.appearance}
+                  />
+                  <span>
+                    <bdi title={row.display_name}>{row.display_name}</bdi>
+                    <small>
+                      {ru ? "Ур." : "Lv."} {row.level}
+                      {me && (ru ? " · ВЫ" : " · YOU")}
+                      {title && " · " + title}
+                    </small>
+                  </span>
+                </a>
+              </th>
+              <td className="hall-contracts">{number(row.contracts_completed)}</td>
+              <td className="hall-score">{number(row.score)}</td>
+              {mine && (
+                <td>
+                  {me ? (
+                    <Icon name="user-round" size={16} />
+                  ) : (
+                    <Compare row={row} actions={actions} />
+                  )}
+                </td>
+              )}
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
+type Props = { authenticated?: boolean; onProfile?: () => void; info?: PublicCopy | null }
+
+export default function Leaderboard({ authenticated = false, onProfile, info }: Props) {
   const { language, locale } = useLanguage()
   const ru = language === "ru"
-  const explanationId = useId()
-  const [scope, setScope] = useState("all_time")
-  const resource = useResource<Board>(
-    `/api/${authenticated ? "" : "public/"}leaderboard?scope=${scope}&limit=50`,
+  const [scope, setScope] = useState<Scope>("all_time")
+  const [offset, setOffset] = useState(0)
+  const [opponent, setOpponent] = useState<Standing>()
+  const top = useRef<HTMLHeadingElement>(null)
+  const description = useId()
+  const copy = boardCopy(ru, scope, locale)
+  const { names, number } = copy
+  const { data, loading, error, reload } = useResource<Board>(
+    `/api/${authenticated ? "" : "public/"}leaderboard?scope=${scope}&limit=${pageSize}&offset=${offset}`,
   )
-  const data = resource.data
-  const scoreLabel = scope === "all_time" || scope === "today" ? "XP" : ru ? "очки" : "points"
-  const scoreHeading =
-    scope === "all_time"
-      ? ru
-        ? "XP рейтинга"
-        : "Leaderboard XP"
-      : scope === "today"
-        ? ru
-          ? "XP сегодня"
-          : "XP today"
-        : ru
-          ? "Очки"
-          : "Points"
-  const scopes = [
-    ["all_time", ru ? "Всё время" : "All time"],
-    ["today", ru ? "Сегодня" : "Today"],
-    ["rare", ru ? "Редкие дела" : "Rare cases"],
-    ["mastery", ru ? "Мастерство" : "Mastery"],
-  ]
+  const mine = data?.me?.row
+  const actions = { copy, mine, compare: setOpponent }
+  const reset = scope === "today" && data?.reset_at ? new Date(data.reset_at) : null
   const updated = data ? new Date(data.generated_at) : null
-  const reset = data?.reset_at ? new Date(data.reset_at) : null
+  const page = (start: number) => {
+    setOffset(start)
+    top.current?.focus({ preventScroll: true })
+    top.current?.scrollIntoView?.({ block: "start" })
+  }
+  const leaders = data?.leaders ?? data?.rows.filter((row) => row.rank <= 3) ?? []
+  const rest = data?.rows.filter((row) => row.rank > 3) ?? []
   return (
-    <section className="community-page leaderboard-page" aria-busy={resource.loading}>
-      {authenticated ? (
-        <PageHead
-          number="03 / CITY REGISTER"
-          title={ru ? "Лучшие агенты бюро" : "The bureau's finest"}
-          text={
-            ru
-              ? "Имена, за которыми стоят завершённые дела. Найдите своё место в городском реестре."
-              : "Names backed by completed cases. Find your place in the city register."
-          }
-        />
-      ) : (
-        <h2>{ru ? "Актуальная таблица" : "Current standings"}</h2>
-      )}
-      <div
-        className="community-tabs"
-        role="group"
-        aria-label={ru ? "Раздел рейтинга" : "Leaderboard scope"}
-      >
-        {scopes.map(([value, label]) => (
-          <button
-            type="button"
-            key={value}
-            aria-pressed={scope === value}
-            onClick={() => setScope(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <p className="community-muted leaderboard-scoring" id={explanationId}>
-        {scope === "today"
-          ? ru
-            ? "Подтверждённые награды за контракты с 00:00 UTC."
-            : "Verified contract rewards since 00:00 UTC."
-          : scope === "rare"
-            ? ru
-              ? "Редкое дело — 1 очко, эпическое — 2."
-              : "Rare case: 1 point. Epic case: 2 points."
-            : scope === "mastery"
-              ? ru
-                ? "Сложный контракт — 1 очко, экстремальный — 2."
-                : "Hard contract: 1 point. Extreme contract: 2 points."
-              : ru
-                ? "XP за подтверждённые контракты. Общий опыт в профиле может отличаться."
-                : "Verified contract XP. Total experience in a profile may differ."}
-        {scope === "today" && reset && Number.isFinite(reset.getTime()) && (
+    <section className="community-page leaderboard-page" aria-busy={loading}>
+      <header className="hall-heading">
+        <h1 ref={top} tabIndex={-1}>
+          {info?.heading || (ru ? "Зал славы Бюро" : "Bureau Hall of Fame")}
+        </h1>
+        <div
+          className="community-tabs"
+          role="group"
+          aria-label={ru ? "Раздел рейтинга" : "Leaderboard scope"}
+        >
+          {(Object.keys(names) as Scope[]).map((id) => (
+            <button
+              type="button"
+              key={id}
+              aria-pressed={scope === id}
+              onClick={() => {
+                setScope(id)
+                setOffset(0)
+                setOpponent(undefined)
+              }}
+            >
+              {names[id]}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div className="hall-byline">
+        <p className="leaderboard-scoring" id={description}>
+          {copy.rule}
+          {reset && Number.isFinite(reset.getTime()) && (
+            <>
+              {" "}
+              {ru ? "Новый день" : "Resets"} ·{" "}
+              <time dateTime={data!.reset_at!}>
+                {reset.toLocaleString(locale, {
+                  day: "numeric",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  timeZoneName: "short",
+                })}
+              </time>
+            </>
+          )}
+        </p>
+        {data && (
           <span>
-            {" "}
-            {ru ? "Следующее обновление:" : "Next reset:"}{" "}
-            <time dateTime={data!.reset_at!}>
-              {reset.toLocaleString(locale, {
-                day: "numeric",
-                month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-                timeZoneName: "short",
-              })}
-            </time>
-            .
+            {ru ? "Участники" : "Players"} · {number(data.total)}
           </span>
         )}
-      </p>
-      {resource.loading || resource.error || !data ? (
-        <div className="leaderboard-state" role={resource.error ? "alert" : "status"}>
-          <Icon name={resource.error ? "triangle-alert" : "trophy"} size={24} />
+      </div>
+      {loading || error || !data ? (
+        <div className="hall-empty" role={error ? "alert" : "status"}>
+          <Icon name={error ? "triangle-alert" : "trophy"} size={32} />
           <h2>
-            {resource.error
+            {error
               ? ru
                 ? "Не удалось загрузить рейтинг"
                 : "Could not load the standings"
@@ -134,10 +288,10 @@ export default function Leaderboard({
                 ? "Загружаем рейтинг…"
                 : "Loading the standings…"}
           </h2>
-          {resource.error && (
+          {error && (
             <>
-              <p>{resource.error}</p>
-              <button type="button" className="dc-ghost" onClick={resource.reload}>
+              <p>{error}</p>
+              <button className="dc-ghost" onClick={reload}>
                 {ru ? "Повторить" : "Try again"}
               </button>
             </>
@@ -145,131 +299,118 @@ export default function Leaderboard({
         </div>
       ) : (
         <>
-          {data.me && (
-            <div className="leaderboard-mine">
-              <div>
-                <p className="community-eyebrow">{ru ? "ВАШЕ МЕСТО" : "YOUR POSITION"}</p>
-                {data.me.row ? (
-                  <h2>
-                    #{data.me.row.rank} <span>{data.me.row.display_name}</span>
-                  </h2>
-                ) : (
-                  <h2>
-                    {data.me.reason === "PRIVATE_PROFILE"
-                      ? ru
-                        ? "Вы пока вне публичного рейтинга"
-                        : "Your profile is not listed yet"
-                      : ru
-                        ? "Первый результат ещё впереди"
-                        : "Your first result is still ahead"}
-                  </h2>
-                )}
-                <p>
-                  {data.me.row
-                    ? `${data.me.row.score.toLocaleString(locale)} ${scoreLabel} · ${ru ? "из" : "of"} ${data.total} ${ru ? "игроков" : "players"}`
-                    : data.me.reason === "PRIVATE_PROFILE"
-                      ? ru
-                        ? "Опубликуйте профиль и включите показ статистики, чтобы участвовать."
-                        : "Publish your profile and enable public stats to participate."
-                      : ru
-                        ? "Выполните контракт, который учитывается в этой таблице."
-                        : "Complete a contract that counts toward this board."}
-                </p>
-              </div>
-              {data.me.reason === "PRIVATE_PROFILE" && onProfile && (
-                <button className="dc-ghost" onClick={onProfile}>
-                  {ru ? "Настроить профиль" : "Profile settings"}
-                </button>
-              )}
-            </div>
-          )}
-          {data.rows.length ? (
-            <>
-              <div className="leaderboard-table-wrap">
-                <table className="leaderboard-table" aria-describedby={explanationId}>
-                  <caption>
-                    {scopes.find(([value]) => value === scope)?.[1]} · {ru ? "Показано" : "Showing"}{" "}
-                    {data.rows.length} {ru ? "из" : "of"} {data.total.toLocaleString(locale)}
-                    <span>
-                      {ru ? "Учтённые контракты за всё время" : "Eligible contracts, all-time"}
-                    </span>
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">#</th>
-                      <th scope="col">{ru ? "Оперативник" : "Operative"}</th>
-                      <th scope="col" className="leaderboard-extra">
-                        {ru ? "Контракты" : "Contracts"}
-                      </th>
-                      <th scope="col">{scoreHeading}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.rows.map((row) => (
-                      <tr key={row.slug} className={row.slug === data.me?.row?.slug ? "is-me" : ""}>
-                        <td>
-                          <span className="leaderboard-place">
-                            {String(row.rank).padStart(2, "0")}
-                            {row.rank === 1 && <Icon name="trophy" size={14} />}
-                          </span>
-                        </td>
-                        <td>
-                          <a href={`/u/${row.slug}`} className="leaderboard-player">
-                            {row.avatar_url ? (
-                              <img src={row.avatar_url} alt="" loading="lazy" />
-                            ) : (
-                              <span className="community-avatar">DC</span>
-                            )}
-                            <span>
-                              <b>{row.display_name}</b>
-                              <small>
-                                LVL {row.level}
-                                {row.slug === data.me?.row?.slug ? (ru ? " · ВЫ" : " · YOU") : ""}
-                              </small>
-                            </span>
-                          </a>
-                        </td>
-                        <td className="leaderboard-extra">{row.contracts_completed}</td>
-                        <td>{row.score.toLocaleString(locale)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+          {leaders.length > 0 ? (
+            <Honours rows={leaders} actions={actions} />
           ) : (
-            <div className="leaderboard-state" role="status">
-              <Icon name="trophy" size={24} />
+            <div className="hall-empty" role="status">
+              <Icon name="trophy" size={36} />
               <h2>
                 {scope === "today"
                   ? ru
-                    ? "Сегодня результатов ещё нет"
-                    : "No results today yet"
+                    ? "Сегодня первое место свободно"
+                    : "First place is open today"
                   : ru
-                    ? "В этой таблице пока нет результатов"
-                    : "No results on this board yet"}
+                    ? "Первое место свободно"
+                    : "First place is open"}
               </h2>
               <p>
                 {ru
-                  ? "Здесь появятся подтверждённые результаты игроков с публичной статистикой. Можно посмотреть другой раздел рейтинга."
-                  : "Verified results from players with public stats will appear here. You can explore another board in the meantime."}
+                  ? "Здесь появится первый результат игрока с открытой статистикой."
+                  : "The first eligible result from a public profile will appear here."}
               </p>
             </div>
           )}
-          <p className="community-footnote leaderboard-footnote">
-            {ru
-              ? "Ручные корректировки XP не влияют на место. Обновлено"
-              : "Administrative XP adjustments do not affect rank. Updated"}{" "}
-            {updated && Number.isFinite(updated.getTime()) && (
-              <time dateTime={data.generated_at}>
-                {updated.toLocaleTimeString(locale, {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </time>
-            )}{" "}
-            · <button onClick={resource.reload}>{ru ? "Обновить" : "Refresh"}</button>
-          </p>
+          {data.me && (
+            <MyPlace
+              me={data.me}
+              onProfile={onProfile}
+              total={data.total}
+              copy={copy}
+              generated={data.generated_at}
+            />
+          )}
+          {mine && opponent && (
+            <Comparison
+              mine={mine}
+              other={opponent}
+              copy={copy}
+              onClose={() => setOpponent(undefined)}
+            />
+          )}
+          {rest.length > 0 && <Register rows={rest} actions={actions} description={description} />}
+          {(offset > 0 || data.total > pageSize) && (
+            <nav className="hall-pages" aria-label={ru ? "Страницы рейтинга" : "Standings pages"}>
+              <button
+                className="dc-ghost"
+                disabled={!offset}
+                onClick={() => page(Math.max(0, offset - pageSize))}
+              >
+                {ru ? "Назад" : "Previous"}
+              </button>
+              <span role="status">
+                {data.rows.length
+                  ? `${offset + 1}–${offset + data.rows.length} / ${data.total}`
+                  : ru
+                    ? "Список изменился"
+                    : "Standings changed"}
+              </span>
+              {mine && Math.floor((mine.rank - 1) / pageSize) !== offset / pageSize && (
+                <button
+                  className="dc-ghost"
+                  onClick={() => page(Math.floor((mine.rank - 1) / pageSize) * pageSize)}
+                >
+                  {ru ? "К моему месту" : "My page"}
+                </button>
+              )}
+              <button
+                className="dc-ghost"
+                disabled={offset + pageSize >= data.total}
+                onClick={() => page(offset + pageSize)}
+              >
+                {ru ? "Далее" : "Next"}
+              </button>
+            </nav>
+          )}
+          <div className="hall-notes">
+            <details>
+              <summary>{ru ? "Правила зачёта" : "Scoring rules"}</summary>
+              {info ? (
+                <>
+                  <p>{info.intro}</p>
+                  {info.sections.map((s) => (
+                    <p key={s.heading}>{s.text}</p>
+                  ))}
+                </>
+              ) : (
+                <p>
+                  {ru
+                    ? "Нужны публичный профиль, открытая статистика и положительный результат. Контракты указаны за всё время. Ручные корректировки XP исключены."
+                    : "A public profile, visible stats and a positive score are required. Contracts are counted over all time. Administrative XP adjustments are excluded."}
+                </p>
+              )}
+              <p>
+                {ru
+                  ? "При равенстве сравниваются XP рейтинга за всё время, затем число контрактов. При полном совпадении порядок определяют имя и адрес профиля."
+                  : "Ties use all-time verified XP, then completed contracts, then name and profile address."}
+              </p>
+              {authenticated && scope === "all_time" && (
+                <p>
+                  {ru
+                    ? "Лучшее место берётся из ежечасных наблюдений за первой сотней."
+                    : "Personal bests use hourly observations of the top 100."}
+                </p>
+              )}
+            </details>
+            <button type="button" onClick={reload}>
+              <Icon name="repeat" size={16} />
+              {ru ? "Обновить" : "Refresh"}{" "}
+              {updated && Number.isFinite(updated.getTime()) && (
+                <time dateTime={data.generated_at}>
+                  {updated.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
+                </time>
+              )}
+            </button>
+          </div>
         </>
       )}
     </section>

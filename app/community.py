@@ -17,7 +17,7 @@ from .services import bureau_design
 from .services.archive import image_bytes
 from .services.achievements import achievement_collection
 from .services.auth import current_user_optional, require_csrf, require_user
-from .services.leaderboard import public_leaderboard
+from .services.leaderboard import LeaderboardScope, public_leaderboard
 
 router = APIRouter(prefix="/api", tags=["Player community"])
 
@@ -80,10 +80,11 @@ def achievements(response: Response, user: User = Depends(require_user), db: Ses
 
 
 @router.get("/leaderboard")
-def my_leaderboard(response: Response, scope: Literal["all_time", "today", "rare", "mastery"] = "all_time",
-                   limit: int = Query(default=50, ge=1, le=100), user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
+def my_leaderboard(response: Response, scope: LeaderboardScope = "all_time",
+                   limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+                   user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
     no_store(response)
-    return public_leaderboard(db, scope, limit=limit, viewer=user)
+    return public_leaderboard(db, scope, limit=limit, offset=offset, viewer=user)
 
 
 @router.get("/bureaus")

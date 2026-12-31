@@ -204,7 +204,7 @@
 .community-head {
   border-color: #ffffff10;
 }
-.community-panel,.leaderboard-mine {
+.community-panel {
   border-radius: 18px;
   border-color: #ffffff14;
 }
@@ -212,16 +212,7 @@
   border-radius: 18px;
   border-color: #ffffff1c;
 }
-.leaderboard-table-wrap {
-  border-radius: 18px;
-}
-.leaderboard-table caption {
-  font-family: var(--font-body);
-  font-size: 13px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-.community-avatar,.leaderboard-player img {
+.community-avatar {
   border-radius: 10px;
 }
 .dossier-view {

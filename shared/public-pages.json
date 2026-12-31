@@ -268,7 +268,7 @@
       "label": "Рейтинг",
       "title": "Рейтинг игроков Deadlock Contracts — проверенные контракты",
       "description": "Рейтинг участников Deadlock Contracts по подтверждённым контрактным наградам. Сравните прогресс игроков: это рейтинг проекта, отдельный от ранга и MMR Deadlock.",
-      "heading": "Рейтинг игроков Deadlock Contracts",
+      "heading": "Зал славы Бюро",
       "intro": "Сравните прогресс участников по подтверждённым наградам за контракты. Это рейтинг проекта, а не официальный рейтинг Deadlock или оценка MMR.",
       "sections": [
         {
@@ -277,7 +277,7 @@
         },
         {
           "heading": "Как попасть в рейтинг",
-          "text": "Опубликуйте профиль, включите показ статистики и получите результат, который учитывается в выбранной таблице. В кабинете видно своё место, даже если оно ниже первых 50. Дневной рейтинг начинается заново в 00:00 UTC."
+          "text": "Опубликуйте профиль, включите показ статистики и получите результат, который учитывается в выбранной таблице. В кабинете видно своё место, даже за пределами первой страницы. Дневной рейтинг начинается заново в 00:00 UTC."
         }
       ]
     },
@@ -285,7 +285,7 @@
       "label": "Leaderboard",
       "title": "Deadlock Contracts leaderboard — verified contract rewards",
       "description": "Compare Deadlock Contracts players by verified contract rewards. This community leaderboard tracks project progress, separately from your Deadlock rank or MMR.",
-      "heading": "Deadlock Contracts player leaderboard",
+      "heading": "Bureau Hall of Fame",
       "intro": "Compare participants by verified contract rewards. This is the project's leaderboard, not an official Deadlock ranking or an MMR estimate.",
       "sections": [
         {
@@ -294,7 +294,7 @@
         },
         {
           "heading": "How to join the standings",
-          "text": "Publish your profile, enable public stats and earn a result that counts toward the selected board. Your dashboard shows your own position even outside the top 50. The daily board resets at 00:00 UTC."
+          "text": "Publish your profile, enable public stats and earn a result that counts toward the selected board. Your dashboard shows your own position even beyond the first page. The daily board resets at 00:00 UTC."
         }
       ]
     }
